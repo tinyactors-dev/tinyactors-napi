@@ -212,11 +212,10 @@ export interface Compiled extends Disposable {
 /** Compiles SCXML documents into one image. Each chart is known by its
  * `<scxml name>`. A `src` is answered by a source of that name or by
  * `resolver`. The first source is the boot chart, which `host.boot`
- * spawns. Throws `CompileError` with every diagnostic. Every expression
- * and script of an `"ecmascript"` chart is parsed by the engine, running
- * nothing: a syntax error is a warning in `diagnostics` (`cond:
- * SyntaxError: ...`, at its element's line and column, a script's own
- * line), and an error with `warningsAsErrors`.
+ * spawns. Throws `CompileError` with every diagnostic. The diagnostics
+ * are the compiler's, the same in every binding: an expression or a
+ * script that does not parse compiles, and is its evaluation's
+ * `error.execution`, as SCXML says.
  *
  * @example
  * const compiled = compileCharts([{ name: 'order.scxml', text }]);
@@ -230,10 +229,8 @@ export interface CompileOptions {
   /** Answers each `src` the sources do not hold (`compileDir`'s default
    * reads them from its directory). */
   readonly resolver?: Resolver;
-  /** Every warning is an error, and the compile throws `CompileError`:
-   * the compiler's own warnings and the syntax errors of the charts'
-   * ECMAScript, which are warnings otherwise, since SCXML makes such an
-   * expression an `error.execution` when it is evaluated. */
+  /** Every warning of the compiler is an error, and the compile throws
+   * `CompileError`. */
   readonly warningsAsErrors?: boolean;
 }
 
@@ -483,15 +480,54 @@ export interface HostOptions {
   migrated?: (migrated: Migrated) => Handled;
   /** The end of each migration. */
   migrationDone?: (result: MigrationResult) => Handled;
-  /** Where chart code runs: `'native'` (the default), your own engine
-   * (`node:vm` contexts in @tinyactors/node), for trusted charts; or
-   * `'quickjs'`, the sandbox, for charts you do not trust (in
-   * @tinyactors/wasm the datamodel for a page whose policy forbids
+  /** The datamodels the host registers, in this order, each with its
+   * options: the ones its charts declare. Absent: `ecmascript` alone, so
+   * an untrusted chart is safe by default. A chart whose datamodel the
+   * host does not register is refused by `addImage`, naming both. */
+  datamodels?: Datamodels;
+  /** Your synchronous functions a `"node"` chart calls by the module's
+   * name (`pricing.total(items, discount)`); needs the `node` datamodel.
+   * A call's `this` reads the session's names and writes the ones its
+   * chart declares, until it returns; its arguments and result are
+   * copies. An async or generator function is a `TypeError` here;
+   * asynchronous work belongs to services and I/O processors. A module
+   * named like a chart's declared name, a system variable, `In` or a
+   * global refuses the chart at `addImage`. */
+  modules?: { [name: string]: Module };
+}
+
+/** A module of `options.modules`: its own enumerable functions; other
+ * properties are left out. */
+export interface Module {
+  [name: string]: ((this: ModuleSession, ...args: any[]) => unknown) | unknown;
+}
+
+/** A module function's `this`: the evaluating session's names, each read
+ * as a copy; an assignment to a name its chart declares (a `<data>`, a
+ * `<foreach>`'s item or index) is the session's, any other a `TypeError`.
+ * Revoked when the call returns. */
+export interface ModuleSession {
+  [name: string]: any;
+}
+
+/** The datamodels a host registers (at least one), each with its options.
+ * An unknown name is a `TypeError` naming it. */
+export interface Datamodels {
+  /** QuickJS, the sandbox: charts that declare `datamodel="ecmascript"`,
+   * which run on every package and binding, for charts you do not trust
+   * (in @tinyactors/wasm the datamodel for a page whose policy forbids
    * `'unsafe-eval'`). */
-  datamodel?: 'native' | 'quickjs';
-  /** The sandbox's limits, with `datamodel: 'quickjs'` only (else a
-   * `TypeError`). */
-  quickjs?: QuickJSOptions;
+  ecmascript?: QuickJSOptions;
+  /** Your own engine (a `node:vm` context per host): charts that declare
+   * `datamodel="node"`, trusted code, whose values are your application's. */
+  node?: Record<string, never>;
+  /** @tinyactors/wasm only (@tinyactors/node refuses it): the runtime's
+   * engine (an iframe per host on a page, the Worker's own global, a
+   * `node:vm` context in node and bun), registered as `"browser"` and
+   * `"node"`, so a chart that declares either runs; not with `node`. A
+   * page whose policy forbids `'unsafe-eval'` refuses each such chart at
+   * `addImage`; `"ecmascript"` charts run there. */
+  browser?: Record<string, never>;
 }
 
 /** What `new Host` and `Host.restore` take as charts: a compile result
@@ -594,8 +630,8 @@ export type Handled = unknown;
 /** The quickjs sandbox's limits. Absent: the engine's default. */
 export interface QuickJSOptions {
   /** Interrupt checks one evaluation may make before it is stopped with
-   * `error.execution` (default 1,000,000, which lets a busy loop run for
-   * many seconds). */
+   * `error.execution` (default 10,000: the engine checks every 10,000
+   * operations, so a busy loop runs for a second or two). */
   maxOps?: number;
   /** Bytes for the whole engine, every actor together (default 1 GiB,
    * `2 ** 30`; `Number.MAX_SAFE_INTEGER` is as good as none). An
@@ -604,10 +640,10 @@ export interface QuickJSOptions {
   memoryLimit?: number;
   /** Bytes of native stack for JavaScript. */
   stackLimit?: number;
-  /** `'auto'` (the default): the actors of a chart that declares no
-   * top-level names share one context and its builtins; `'isolated'`: a
-   * context per actor. */
-  realm?: 'auto' | 'isolated';
+  /** `'shared'` (the default): every actor is a global object of its own
+   * in the host's one context, sharing its builtins and its chart's
+   * functions; `'isolated'`: a context per actor. */
+  realm?: 'shared' | 'isolated';
 }
 
 // ---- actors -------------------------------------------------------------
@@ -893,7 +929,8 @@ export class Host implements Disposable, AsyncDisposable {
 
   /** A new host running a snapshot `host.snapshot()` gave, with the system
    * it was taken with (checked) and the options `new Host` takes, its
-   * `datamodel` the snapshot's; of `charts`, the images the snapshot does
+   * `datamodels` the snapshot's, in the same order (else `TA_ERROR_INVALID`
+   * naming the datamodel); of `charts`, the images the snapshot does
    * not hold (compared by their bytes) are added after its own. Every
    * session stays the same, and its clock goes on from the snapshot's
    * time, whatever clock reads it. Invocations that were running are
@@ -904,9 +941,16 @@ export class Host implements Disposable, AsyncDisposable {
   /** The host's clock rate, `system.ticksPerSecond`. */
   readonly ticksPerSecond: number;
   /** The quickjs engine's heap in bytes, every actor's together, read on
-   * each access (cheap): what `quickjs.memoryLimit` bounds. `undefined` on
-   * a native host and once closed. */
+   * each access (cheap): what `datamodels.ecmascript.memoryLimit` bounds;
+   * 0 until the host attaches its first `ecmascript` chart, when the
+   * engine starts, and on a host that does not register `ecmascript`.
+   * `undefined` once closed. */
   readonly quickjsHeapBytes: number | undefined;
+  /** The blocks the quickjs engine holds, read on each access (cheap; 0
+   * until the first chart): beside its heap bytes, each block costs the C library's header of two
+   * words (16 B on a 64-bit machine). 0 on a host that does not register
+   * `ecmascript`; `undefined` once closed. */
+  readonly quickjsHeapBlocks: number | undefined;
 
   /** Loads a compiled image, which it copies, and returns its segment, a
    * number. A chart whose name the host already has gets a new version:
@@ -1273,6 +1317,13 @@ export interface HostStatsResult {
     readonly migrated: number;
     readonly retired: number;
     readonly fuelClock: number;
+    /** What the host holds through its allocator now: its own block, the
+     * regions, the images, its effects, outputs and tables. */
+    readonly allocatedBytes: number;
+    /** The most it held at once. */
+    readonly allocatedPeak: number;
+    /** The blocks it has allocated since it was made. */
+    readonly allocations: number;
   };
   /** One entry per live segment, in segment order. */
   readonly pools: readonly SegmentPools[];
@@ -1516,6 +1567,113 @@ export function parseHTTPRequest(message: Uint8Array | ArrayBuffer): HTTPRequest
  * console.log(spans.map((span) => `${span.name} ${span.scope.attributes['tinyactors.chart.name']}`));
  */
 export function decodeTraces(bytes: Uint8Array | ArrayBuffer): DecodedSpan[];
+
+/**
+ * Reads a pack ({@link Host.snapshot}'s bytes) of this build without a
+ * host: each live segment's region is read by core's readers, which run
+ * nothing, so what it answers is the moment the snapshot was taken. The
+ * bytes are copied during the call. Throws `InvalidError` for bytes that
+ * are not a snapshot of this build.
+ *
+ * @example
+ * const snapshot = readSnapshot(host.snapshot());
+ * for (const handle of snapshot.actors(0)) {
+ *   const actor = snapshot.actor(0, handle);
+ *   const states = snapshot.configuration(0, handle).map((i) => snapshot.charts(0)[actor.chart].states[i].id);
+ *   console.log(actor.session, actor.name, actor.status, states, snapshot.timers(0, handle));
+ * }
+ */
+export function readSnapshot(bytes: Uint8Array | ArrayBuffer): Snapshot;
+
+/** A snapshot read by {@link readSnapshot}. A method takes a live segment's index (`RangeError` for
+ * another), and an actor's handle in it from `actors(segment)`. */
+export interface Snapshot {
+  readonly systemID: string;
+  /** The label of the datamodels' state ({@link state}), `"tinyactors-napi"` for this package's. */
+  readonly datamodel: string;
+  /** The host's time when it was packed, in its ticks. */
+  readonly time: bigint;
+  /** How many segments the host had, retired ones included. */
+  readonly segments: number;
+  /** The datamodels' state as packed; restore the snapshot ({@link Host.restore}) to read variables. */
+  readonly state: Uint8Array;
+  /** The handles of the segment's actors. */
+  actors(segment: number): number[];
+  actor(segment: number, handle: number): SnapshotActor;
+  /** Its active states, as indices of its chart's `states`, in document order; `[]` while hibernated. */
+  configuration(segment: number, handle: number): number[];
+  /** The events waiting in its mailbox, in the order it takes them. */
+  mailbox(segment: number, handle: number): { event: string; sendid: string | null }[];
+  /** Its pending delayed sends in firing order; `due` in the system's ticks (`stats(segment).ticksPerSecond`). */
+  timers(segment: number, handle: number): { due: bigint; event: string; sendid: string | null }[];
+  stats(segment: number): SnapshotStats;
+  /** The charts of the segment's image. */
+  charts(segment: number): SnapshotChart[];
+  /** The trace records the journal kept, or `null` when the segment does not trace. */
+  traceKept(segment: number): { records: number; acknowledgedRecords: number; bytes: number; acknowledgedBytes: number; lost: number } | null;
+  /**
+   * The spans of those records, an ExportTraceServiceRequest ({@link decodeTraces} reads it), or `null`
+   * when the segment does not trace. Times are wall time, each record's tick placed by the segment's
+   * own `now` and `wallNanoseconds` ({@link stats}); of the records a host had already exported it
+   * reads no dynamic string or value: an event is named from the image (`(unread)` for a name given at
+   * run time), a microstep by its macrostep, an actor by its record while it is resident.
+   */
+  traces(segment: number): Uint8Array | null;
+  /**
+   * Any method of core's snapshot reader (tinyactors-core/docs/snapshot-requests.md), with its params:
+   * the readers a segment at a time (`snapshot.handles`, `snapshot.actor`, ...) and what a tool asks of
+   * the whole snapshot (`snapshot.summary`, `snapshot.actors` filtered and paged, `snapshot.chart` with
+   * the actors in each state, `snapshot.spans` filtered). Its result, as {@link decode} reads values;
+   * its error a {@link TinyactorsError} with core's `code`, `reason` and `path`.
+   */
+  request(method: string, params?: Record<string, unknown>): unknown;
+}
+
+/** An actor as {@link Snapshot.actor} reads it. */
+export interface SnapshotActor {
+  session: bigint;
+  /** The name it was spawned with, `null` for none. */
+  name: string | null;
+  /** Its chart's index in the segment's image. */
+  chart: number;
+  chartName: string;
+  status: 'idle' | 'runnable' | 'waitingWorkspace' | 'waitingAck' | 'done' | 'hibernated';
+  /** The session that invoked it, `null` for a root actor. */
+  parent: bigint | null;
+  mailbox: number;
+  /** Its running invocations, and of those the services (external ones); 0 while hibernated. */
+  invocations: number;
+  services: number;
+}
+
+/** A segment's counters as {@link Snapshot.stats} reads them: its time and its pools. */
+export interface SnapshotStats {
+  now: bigint;
+  ticksPerSecond: number;
+  /** The earliest pending delayed send's due time, 2^64-1 for none. */
+  nextDeadline: bigint;
+  actors: number;
+  hibernated: number;
+  runnable: number;
+  events: number;
+  timers: number;
+  requests: number;
+  regionBytes: number;
+  /** The wall clock (Unix epoch nanoseconds) the host gave with `now` at the segment's last advance; 0n: never. */
+  wallNanoseconds: bigint;
+}
+
+/** A chart of a segment's image, as {@link Snapshot.charts} reads it. */
+export interface SnapshotChart {
+  name: string;
+  datamodel: string;
+  /** In document order; state 0 is the `<scxml>` root. */
+  states: { id: string; kind: 'atomic' | 'compound' | 'parallel' | 'final' | 'shallowHistory' | 'deepHistory'; parent: number | null }[];
+  /** `events` are the names or prefixes they match, `*` for any; `cond` the condition's text. */
+  transitions: { source: number; type: 'external' | 'internal' | 'initial'; events: string[]; cond: string | null; targets: number[] }[];
+  /** The `<data>` ids. */
+  data: string[];
+}
 
 /** A span as {@link decodeTraces} gives it: a {@link Span} and more of
  * what the request holds. */

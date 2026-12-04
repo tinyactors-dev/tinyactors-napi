@@ -48,9 +48,17 @@ const STATUS = {
 const TA_RUN_IDLE = 0;
 const TA_RUN_EXHAUSTED = 3;
 const TA_RUN_FAULT = 4;
-// The driver's datamodel names; both are "ecmascript" on Node, so a host
-// holds only the one asked for (driver.md, "The chart language").
-const DATAMODELS = new Set(['native', 'quickjs']);
+// The driver's datamodel names (driver.md, "Datamodels"), each the
+// datamodel under test and the chart language host.create answers (the
+// vtable's name): "node" the runtime's, "quickjs" the sandbox,
+// "ecmascript". A run on "node" registers "ecmascript" beside it, so a
+// portable chart (one that names datamodel="ecmascript" itself) runs on
+// QuickJS there, as in every host.
+const DATAMODELS = new Map([
+  ['node', 'node'],
+  ['quickjs', 'ecmascript'],
+]);
+const REALMS = new Set(['shared', 'isolated']);
 // requests.md's methods a binding offers as typed methods (all but
 // actor.send, which is host.send), by their names in the message.
 const TYPED = new Map(
@@ -93,12 +101,18 @@ function datamodelOf(params) {
   return datamodel;
 }
 
-// The Host options that pick the datamodel: quickjs's realm only for quickjs.
+// The Host options that register the datamodel: quickjs's realm only for
+// quickjs; on "node", quickjs in its default realm beside it, for the
+// portable charts.
 function engine(params) {
   const datamodel = datamodelOf(params);
-  const options = { datamodel };
-  if (datamodel === 'quickjs' && params.realm !== undefined) options.quickjs = { realm: params.realm };
-  return options;
+  if (datamodel === 'node') return { datamodels: { node: {}, ecmascript: {} } };
+  let options = {};
+  if (params.realm !== undefined) {
+    if (!REALMS.has(params.realm)) throw new DriverError(-32602, 'range', 'params.realm', 'a realm is shared or isolated');
+    options = { realm: params.realm };
+  }
+  return { datamodels: { ecmascript: options } };
 }
 
 // The resolver of a call's documents: a `src` names one by its name, with a
@@ -185,6 +199,7 @@ function hostOptions(config) {
 class Adapter {
   constructor() {
     this.host = null;
+    this.datamodel = undefined;
     this.clock = null;
     this.sends = [];
     this.error = null;
@@ -210,6 +225,7 @@ class Adapter {
   'host.create'(params) {
     if (this.host !== null) throw new DriverError(-32002, 'state', '', 'a host already: call host.free first');
     const options = engine(params);
+    this.datamodel = datamodelOf(params);
     const config = hostOptions(decode(required(params, 'config')));
     const clock = new SimulatedClock();
     const sends = [];
@@ -233,7 +249,7 @@ class Adapter {
     this.clock = clock;
     this.sends = sends;
     this.error = null;
-    return { status: 0, datamodel: 'ecmascript' };
+    return { status: 0, datamodel: DATAMODELS.get(this.datamodel) };
   }
 
   'host.free'() {
@@ -355,6 +371,8 @@ class Adapter {
 
 // A step the host refused: the scenario fails (driver.md).
 class Refused extends Error {}
+// An image the host refused to add: the outcome compile (driver.md).
+class Unattached extends Error {}
 
 // The first Outcome log decides (driver.md, "The scenario environment").
 class Judge {
@@ -410,8 +428,8 @@ class Scenario {
           await this.step(this.host, step);
           if (this.judge.outcome === undefined) await this.host.idle();
         } catch (error) {
-          if (error instanceof CompileError) {
-            process.stderr.write(`conform: a document does not compile: ${error.message}\n`);
+          if (error instanceof CompileError || error instanceof Unattached) {
+            process.stderr.write(`conform: a document does not compile or attach: ${error.message}\n`);
             this.judge.outcome ??= 'compile';
           } else {
             process.stderr.write(`conform: the step ${JSON.stringify(step, (_, v) => (typeof v === 'bigint' ? `${v}` : v))} was refused: ${error?.stack ?? error}\n`);
@@ -431,7 +449,13 @@ class Scenario {
       const named = new Map(this.documents.map((document) => [document.name, document]));
       const missing = step.image.filter((name) => !named.has(name));
       if (missing.length > 0) throw new Refused(`image names documents the call does not have: ${missing.join(', ')}`);
-      compileImage(host, step.image.map((name) => named.get(name)), this.documents);
+      try {
+        compileImage(host, step.image.map((name) => named.get(name)), this.documents);
+      } catch (error) {
+        // A chart that cannot attach is the outcome compile (driver.md, "The outcome").
+        if (error instanceof TinyactorsError && !(error instanceof CompileError)) throw new Unattached(error.message);
+        throw error;
+      }
     } else if ('spawn' in step) {
       this.aliases.set(step.spawn, host.spawn(step.chart, { name: step.spawn, params: this.value(step.params) }));
     } else if ('send' in step) {

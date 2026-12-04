@@ -429,7 +429,7 @@ test('send.data is the application\'s: its arrays are Arrays here, and XML conte
   if (!got.xml.includes('<metadata xmlns="" id="doc-1"><title>Budget &amp; plan</title></metadata>')) throw new Error(got.xml);
 });
 
-test('send.data and undefined: kept on the native datamodel, JSON\'s rules on quickjs', async () => {
+test('send.data and undefined: kept on the node datamodel, JSON\'s rules on ecmascript', async () => {
   const chart = scxml('holes', `
     <state id="s">
       <onentry><send type="urn:out" event="holes"><content expr="({ a: undefined, b: [undefined, 1] })"/></send></onentry>
@@ -439,7 +439,7 @@ test('send.data and undefined: kept on the native datamodel, JSON\'s rules on qu
   host.spawn(host.chart('holes'));
   await host.idle();
   host.close();
-  if (DATAMODEL === 'quickjs') {
+  if (DATAMODEL === 'ecmascript') {
     // quickjs's to_wire: a key holding undefined is dropped, an array's undefined is null
     equal('a' in data, false, 'the key holding undefined is dropped');
     equal(data.b[0], null, 'an array\'s undefined is null');

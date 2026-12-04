@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Buggy: well-formed XML and a valid chart, but its JavaScript does not
-     parse: the compiler does not read it, the platform does. -->
+     parse: the compiler does not read it; each evaluation is the sandbox's
+     error.execution, reported to the customer. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
        datamodel="ecmascript" name="typo" initial="watching">
   <datamodel><data id="limit" expr="80"/></datamodel>

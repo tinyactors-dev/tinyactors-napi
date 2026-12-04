@@ -36,7 +36,7 @@ export const IMPORT_MAP = {
 
 /** The page that runs test file `file` (test/<file>): its globals first
  * (test/runtime.mjs reads __tinyactors_test), then the file. */
-export function testPage(file, { datamodel = 'native', runExcluded = false } = {}) {
+export function testPage(file, { datamodel = 'node', runExcluded = false } = {}) {
   return `<!doctype html><meta charset="utf-8"><title>${file}</title>
 <script type="importmap">${JSON.stringify(IMPORT_MAP)}</script>
 <script type="module">

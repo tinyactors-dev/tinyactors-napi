@@ -3,9 +3,9 @@
 #MISE depends=["build", "wasm:build"]
 #USAGE flag "--actors <n>" default="10000" help="the population"
 #USAGE flag "--runs <n>" default="3" help="runs of each configuration, alternating"
-#USAGE flag "--chart <name>" default="null" help="null (no evaluation) or fit (the native datamodel's work)"
+#USAGE flag "--chart <name>" default="null" help="null (no evaluation) or fit (the node datamodel's work)"
 #USAGE flag "--rounds <n>" default="30" help="rounds of one event to each actor"
-#USAGE flag "--datamodel <name>" default="native" help="native or quickjs: the hosts' datamodel (fit's work runs on it)"
+#USAGE flag "--datamodel <name>" default="node" help="node or ecmascript (QuickJS): the hosts' datamodel (fit's work runs on it)"
 # vim:ft=ruby
 
 # Root AGENTS.md, "Benchmarks": throughput and memory together, the
@@ -20,7 +20,7 @@ actors = ENV.fetch('usage_actors', '10000')
 runs = Integer(ENV.fetch('usage_runs', '3'))
 chart = ENV.fetch('usage_chart', 'null')
 rounds = ENV.fetch('usage_rounds', '30')
-datamodel = ENV.fetch('usage_datamodel', 'native')
+datamodel = ENV.fetch('usage_datamodel', 'node')
 packages = %w[node wasm]
 results = Hash.new { |hash, key| hash[key] = [] }
 runs.times do

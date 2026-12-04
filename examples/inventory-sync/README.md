@@ -58,7 +58,7 @@ test checks the first in every case, and the demo checks both at the end.
 | [`link.mjs`](link.mjs) | what both share: the transport over one socket, the receiving side, and faults to inject |
 | [`warehouse-main.mjs`](warehouse-main.mjs) | the warehouse as a process of its own, for the demo |
 | [`main.mjs`](main.mjs) | the demo: the warehouse in a child process, the storefront here, on the real clock |
-| [`test.mjs`](test.mjs) | each case with both systems in this process, on a `SimulatedClock`, on both datamodels; then the demo |
+| [`test.mjs`](test.mjs) | each case with both systems in this process, on a `SimulatedClock`; then the demo |
 
 ## The wire
 
@@ -121,8 +121,11 @@ frame waits for the delayed acknowledgement.
 - **A `SimulatedClock` shared by two hosts** in the test: a 15-minute hold
   and the retries take no time, and the test steps to the next deadline of
   either host.
-- **Both datamodels**: the test runs every case on the native datamodel
-  and on quickjs.
+- **Portable charts**: the cart and the SKU are `datamodel="ecmascript"`,
+  which runs on QuickJS, the host's default. Their logic is their own
+  (lines, holds, retries, compensation in `<data>` and expressions), they
+  call none of the application's code, and their values are plain data, so
+  nothing ties them to the host's runtime.
 
 ## Run it
 

@@ -97,7 +97,7 @@ static void ta_napi_host_finalize(napi_env env, void *data, void *hint) {
     (void)hint;
     ta_napi_host_release(env, host);
     if (host->self != NULL) napi_delete_reference(env, host->self);
-    ta_allocator allocator = host->allocator;
+    ta_allocator allocator = host->counted.given;
     allocator.free(allocator.context, host, sizeof *host);
 }
 
@@ -123,6 +123,12 @@ ta_napi_host *ta_napi_host_of(napi_env env, const ta_napi_host_check *check) {
     ta_napi_host *host = (ta_napi_host *)data;
     if (host->env != env) { /* bindings.md, section 5: one thread per host */
         ta_napi_host_refuse(env, "a Host is called only from the environment that made it");
+        return NULL;
+    }
+    ta_napi_instance *instance = ta_napi_instance_of(env);
+    if (instance != NULL && instance->evaluating == &host->native && instance->session != 0) {
+        /* a module's function, inside the run of one of this host's charts */
+        ta_napi_host_refuse(env, "a module's function runs inside its host's run, and does not call its host");
         return NULL;
     }
     if (check->open && host->host == NULL) {
@@ -222,7 +228,7 @@ static bool ta_napi_count_of(napi_env env, napi_value value, ta_napi_count *coun
 /* Whether every own key of `object` is one of `names`; a TypeError naming
  * the first that is not (an option misspelled is refused, not ignored). */
 typedef struct ta_napi_known {
-    const char *what; /* "a Host option", "a quickjs option" */
+    const char *what; /* "Host option", "datamodels.ecmascript option" */
     const char *const *names;
     uint32_t count;
 } ta_napi_known;
@@ -274,44 +280,44 @@ static bool ta_napi_is(napi_env env, napi_value value, napi_valuetype want) {
     return napi_typeof(env, value, &type) == napi_ok && type == want;
 }
 
-/* The quickjs option: the sandbox's limits (ta_datamodel_ecmascript_config,
+/* datamodels.ecmascript: the sandbox's limits (ta_datamodel_ecmascript_config,
  * datamodel_ecmascript.h). */
 static bool ta_napi_quickjs_config(napi_env env, napi_value given, ta_datamodel_ecmascript_config *config) {
     static const char *const names[] = {"maxOps", "memoryLimit", "stackLimit", "realm"};
-    static const char *const realms[] = {"auto", "isolated"};
+    static const char *const realms[] = {"shared", "isolated"};
     memset(config, 0, sizeof *config);
     config->size = sizeof *config;
-    config->realm = TA_DATAMODEL_ECMASCRIPT_REALM_AUTO;
+    config->realm = TA_DATAMODEL_ECMASCRIPT_REALM_SHARED;
     if (ta_napi_is(env, given, napi_undefined)) return true;
     if (!ta_napi_is(env, given, napi_object)) {
-        napi_throw_type_error(env, NULL, "quickjs is an object of the sandbox's limits");
+        napi_throw_type_error(env, NULL, "datamodels.ecmascript is an object of the sandbox's limits");
         return false;
     }
-    if (!ta_napi_only_known(env, given, &(ta_napi_known){"quickjs option", names, 4})) return false;
+    if (!ta_napi_only_known(env, given, &(ta_napi_known){"datamodels.ecmascript option", names, 4})) return false;
     ta_napi_options options = {given};
     napi_value value = ta_napi_option(env, &options, "maxOps");
-    ta_napi_count count = {"quickjs.maxOps is an integer from 0 to 2^32-1", 4294967295.0, 0};
+    ta_napi_count count = {"datamodels.ecmascript.maxOps is an integer from 0 to 2^32-1", 4294967295.0, 0};
     if (!ta_napi_is(env, value, napi_undefined)) {
         if (!ta_napi_count_of(env, value, &count)) return false;
         config->max_ops = (uint32_t)count.value;
     }
     value = ta_napi_option(env, &options, "memoryLimit");
-    count = (ta_napi_count){"quickjs.memoryLimit is a safe integer of bytes, 0 or more", 9007199254740991.0, 0};
+    count = (ta_napi_count){"datamodels.ecmascript.memoryLimit is a safe integer of bytes, 0 or more", 9007199254740991.0, 0};
     if (!ta_napi_is(env, value, napi_undefined)) {
         if (!ta_napi_count_of(env, value, &count)) return false;
         config->memory_limit = (size_t)count.value;
     }
     value = ta_napi_option(env, &options, "stackLimit");
-    count = (ta_napi_count){"quickjs.stackLimit is a safe integer of bytes, 0 or more", 9007199254740991.0, 0};
+    count = (ta_napi_count){"datamodels.ecmascript.stackLimit is a safe integer of bytes, 0 or more", 9007199254740991.0, 0};
     if (!ta_napi_is(env, value, napi_undefined)) {
         if (!ta_napi_count_of(env, value, &count)) return false;
         config->stack_limit = (size_t)count.value;
     }
     value = ta_napi_option(env, &options, "realm");
     if (!ta_napi_is(env, value, napi_undefined)) {
-        int realm = ta_napi_choose(env, value, &(ta_napi_choice){"quickjs.realm is \"auto\" or \"isolated\"", realms, 2});
+        int realm = ta_napi_choose(env, value, &(ta_napi_choice){"datamodels.ecmascript.realm is \"shared\" or \"isolated\"", realms, 2});
         if (realm < 0) return false;
-        config->realm = realm == 0 ? TA_DATAMODEL_ECMASCRIPT_REALM_AUTO : TA_DATAMODEL_ECMASCRIPT_REALM_ISOLATED;
+        config->realm = realm == 0 ? TA_DATAMODEL_ECMASCRIPT_REALM_SHARED : TA_DATAMODEL_ECMASCRIPT_REALM_ISOLATED;
     }
     return true;
 }
@@ -356,7 +362,7 @@ static bool ta_napi_handlers_read(napi_env env, const ta_napi_options *options, 
         }
         if (napi_set_named_property(env, handlers, maps[i], value) != napi_ok) return false;
     }
-    /* the invoked services that run, by core's (segment, token), and the
+    /* the invoked services that run, by core's id of each, and the
      * last invocation's strings, shared with the next (effects.c) */
     napi_value global, map_class, map, last;
     return napi_get_global(env, &global) == napi_ok && napi_get_named_property(env, global, "Map", &map_class) == napi_ok &&
@@ -575,7 +581,7 @@ static bool ta_napi_host_create(napi_env env, ta_napi_host *host, napi_value con
     }
     if (ok) {
         ta_buffer refusal = {ta_growable_arena_alloc(&host->arena, TA_NAPI_CONFIG_ERROR, 8), TA_NAPI_CONFIG_ERROR, 0};
-        ta_host_environment environment = {sizeof environment, 1, host->datamodels, host->allocator, NULL,
+        ta_host_environment environment = {sizeof environment, host->datamodel_count, host->datamodels, host->counted.given, NULL,
                                            refusal.pointer != NULL ? &refusal : NULL, ta_napi_host_nonce(env)};
         status = ta_host_create(cbor, &environment, &host->host);
         if (status != TA_OK) {
@@ -598,8 +604,11 @@ static const char ta_napi_snapshot_label[] = "tinyactors-napi";
  * build's memory, which this build does not restore. */
 static const char ta_napi_wasm_label[] = "tinyactors-wasm";
 
-/* The keys of the datamodel state: the one datamodel a host holds. */
-static const char *const ta_napi_state_keys[] = {"native", "quickjs"};
+/* The names of the datamodels a host can register, by kind: the key in
+ * options.datamodels and the chart's datamodel attribute; and the key of
+ * each one's state in a snapshot. */
+static const char *const ta_napi_datamodel_names[] = {"ecmascript", "node"};
+static const char *const ta_napi_state_keys[] = {"quickjs", "node"};
 
 /* Host.restore's construction of a Host (the instance's `restoring`):
  * what the static method passes the constructor, and what the restore
@@ -623,33 +632,67 @@ typedef struct ta_napi_restoring {
     ta_buffer system_id;
 } ta_napi_restoring;
 
-/* The datamodel's state back: {"native": its map} or {"quickjs": its
- * bytes}, the key the host's datamodel; false with an exception pending. */
-static bool ta_napi_host_restore_state(napi_env env, ta_napi_host *host, ta_bytes state) {
+/* The datamodels' state of a snapshot, {"quickjs": bytes, "node": bytes}
+ * with a key per datamodel its host registered, in their order: checked
+ * against this host's datamodels before the restore (`restore` false),
+ * then read back into them once core's host is made (`restore` true).
+ * Core's records name a datamodel by its index, so each of the
+ * snapshot's must be this host's at the same index: one the host lacks,
+ * or one at another index, is TA_ERROR_INVALID naming it. False with an
+ * exception pending. */
+typedef struct ta_napi_states {
+    ta_bytes state;
+    bool restore;
+} ta_napi_states;
+
+static bool ta_napi_host_states(napi_env env, ta_napi_host *host, const ta_napi_states *states) {
     ta_cbor_reader reader;
     ta_cbor_item map, key, value;
-    ta_cbor_reader_init(&reader, state);
-    const char *mine = ta_napi_state_keys[host->datamodel];
-    if (ta_cbor_read(&reader, &map) != 1 || map.kind != TA_CBOR_MAP || map.count != 1 || ta_cbor_read(&reader, &key) != 1 ||
-        key.kind != TA_CBOR_TEXT) {
+    ta_cbor_reader_init(&reader, states->state);
+    if (ta_cbor_read(&reader, &map) != 1 || map.kind != TA_CBOR_MAP || map.count > TA_NAPI_DATAMODEL_KINDS) {
         ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_INVALID, "not a snapshot of a Host"});
         return false;
     }
-    if (key.bytes.length != strlen(mine) || memcmp(key.bytes.pointer, mine, key.bytes.length) != 0) {
-        ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_INVALID, host->datamodel == TA_NAPI_DATAMODEL_NATIVE
-                                                                    ? "the snapshot is of a host on quickjs: restore it with "
-                                                                      "datamodel \"quickjs\""
-                                                                    : "the snapshot is of a host on the native datamodel: "
-                                                                      "restore it with datamodel \"native\""});
-        return false;
+    for (uint32_t i = 0; i < map.count; i++) {
+        if (ta_cbor_read(&reader, &key) != 1 || key.kind != TA_CBOR_TEXT || ta_cbor_read(&reader, &value) != 1 ||
+            value.kind != TA_CBOR_BYTES) {
+            ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_INVALID, "not a snapshot of a Host"});
+            return false;
+        }
+        int kind = -1;
+        for (int k = 0; k < TA_NAPI_DATAMODEL_KINDS; k++)
+            if (key.bytes.length == strlen(ta_napi_state_keys[k]) && memcmp(key.bytes.pointer, ta_napi_state_keys[k], key.bytes.length) == 0)
+                kind = k;
+        if (kind < 0) {
+            ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_INVALID, "not a snapshot of a Host"});
+            return false;
+        }
+        const char *name = ta_napi_datamodel_names[kind];
+        if (i >= host->datamodel_count || host->kinds[i] != (ta_napi_datamodel_kind)kind) {
+            char said[192];
+            bool lacks = ta_napi_datamodel_index(host, (ta_napi_datamodel_kind)kind) == TA_NIL;
+            const char *parts[] = {"the snapshot's charts need the datamodel ", name,
+                                   lacks ? ": restore it with options.datamodels naming it"
+                                         : ": restore it with options.datamodels in the order of the host it was taken from"};
+            size_t at = 0;
+            for (size_t p = 0; p < 3; p++)
+                for (const char *c = parts[p]; *c != '\0' && at + 1 < sizeof said; c++) said[at++] = *c;
+            said[at] = '\0';
+            ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_INVALID, said});
+            return false;
+        }
+        if (!states->restore) continue;
+        if (kind == TA_NAPI_DATAMODEL_NODE) {
+            if (!ta_napi_native_restore(&host->native, value.bytes)) return false;
+            continue;
+        }
+        ta_status status = ta_datamodel_ecmascript_restore(host->quickjs, value.bytes);
+        if (status != TA_OK) {
+            ta_napi_throw(env, &(ta_napi_refusal){status, "the ecmascript datamodel's state does not restore"});
+            return false;
+        }
     }
-    if (host->datamodel == TA_NAPI_DATAMODEL_NATIVE)
-        return ta_napi_native_restore(&host->native, (ta_bytes){(const char *)state.pointer + reader.at, state.length - reader.at});
-    ta_status status = ta_cbor_read(&reader, &value) == 1 && value.kind == TA_CBOR_BYTES
-                           ? ta_datamodel_ecmascript_restore(host->quickjs, value.bytes)
-                           : TA_ERROR_INVALID;
-    if (status != TA_OK) ta_napi_throw(env, &(ta_napi_refusal){status, "the quickjs datamodel's state does not restore"});
-    return status == TA_OK;
+    return true;
 }
 
 /* ta_host_restore of the snapshot (ta_host_snapshot_unpack, its images),
@@ -707,9 +750,11 @@ static bool ta_napi_host_restore_core(napi_env env, ta_napi_host *host, ta_napi_
         ok = false;
     }
     for (uint32_t i = 0; ok && i < contents.image_count; i++) images[i] = ta_host_snapshot_image(pack, i);
+    /* the snapshot's datamodels are this host's, at their indices, before core reads its records */
+    ok = ok && ta_napi_host_states(env, host, &(ta_napi_states){{contents.state, contents.state_length}, false});
     if (ok) {
         ta_buffer refusal = {ta_growable_arena_alloc(&host->arena, TA_NAPI_CONFIG_ERROR, 8), TA_NAPI_CONFIG_ERROR, 0};
-        ta_host_environment environment = {sizeof environment, 1, host->datamodels, host->allocator, NULL,
+        ta_host_environment environment = {sizeof environment, host->datamodel_count, host->datamodels, host->counted.given, NULL,
                                            refusal.pointer != NULL ? &refusal : NULL, 0}; /* the snapshot's identity */
         ta_host_snapshot_input input = {cbor, {contents.host, contents.host_length}, images, contents.image_count, 0};
         status = ta_host_restore(&environment, &input, &host->host);
@@ -732,7 +777,7 @@ static bool ta_napi_host_restore_core(napi_env env, ta_napi_host *host, ta_napi_
         }
     }
     /* the datamodel's handles valid again before the first run */
-    ok = ok && ta_napi_host_restore_state(env, host, (ta_bytes){contents.state, contents.state_length});
+    ok = ok && ta_napi_host_states(env, host, &(ta_napi_states){{contents.state, contents.state_length}, true});
     ta_cbor_writer_free(&writer);
     ta_napi_arena_release(&host->arena, mark, TA_NAPI_HOST_ARENA_CAP);
     return ok;
@@ -761,34 +806,72 @@ static bool ta_napi_host_same_system(napi_env env, ta_napi_host *host, const ta_
     return false;
 }
 
-/* The datamodel option: "native" (the default) or "quickjs", the one
- * "ecmascript" datamodel the host holds (docs/plan.xml, decision
- * d-datamodel). */
-static bool ta_napi_host_datamodel(napi_env env, ta_napi_host *host, const ta_napi_options *options) {
-    static const char *const names[] = {"native", "quickjs"};
-    napi_value value = ta_napi_option(env, options, "datamodel"), limits = ta_napi_option(env, options, "quickjs");
-    int kind = TA_NAPI_DATAMODEL_NATIVE;
-    if (!ta_napi_is(env, value, napi_undefined)) {
-        kind = ta_napi_choose(env, value, &(ta_napi_choice){"datamodel is \"native\" or \"quickjs\"", names, 2});
-        if (kind < 0) return false;
-    }
-    host->datamodel = (ta_napi_datamodel_kind)kind;
-    if (kind == TA_NAPI_DATAMODEL_NATIVE) {
-        if (!ta_napi_is(env, limits, napi_undefined)) {
-            napi_throw_type_error(env, NULL, "quickjs's limits are for a host with datamodel \"quickjs\"");
+uint32_t ta_napi_datamodel_index(const ta_napi_host *host, ta_napi_datamodel_kind kind) {
+    for (uint32_t i = 0; i < host->datamodel_count; i++)
+        if (host->kinds[i] == kind) return i;
+    return TA_NIL;
+}
+
+/* One datamodel registered, `kind` with its options `given` (undefined:
+ * the defaults), at the next index; false with an exception pending. */
+typedef struct ta_napi_registration {
+    ta_napi_datamodel_kind kind;
+    napi_value given;
+} ta_napi_registration;
+
+static bool ta_napi_host_register(napi_env env, ta_napi_host *host, const ta_napi_registration *registration) {
+    uint32_t index = host->datamodel_count;
+    if (registration->kind == TA_NAPI_DATAMODEL_NODE) {
+        if (!ta_napi_is(env, registration->given, napi_undefined)) {
+            if (!ta_napi_is(env, registration->given, napi_object)) {
+                napi_throw_type_error(env, NULL, "datamodels.node is an object (it takes no option yet)");
+                return false;
+            }
+            if (!ta_napi_only_known(env, registration->given, &(ta_napi_known){"datamodels.node option", NULL, 0})) return false;
+        }
+        host->datamodels[index] = (ta_datamodel_binding){ta_napi_native_vtable(), &host->native};
+    } else {
+        ta_datamodel_ecmascript_config config;
+        if (!ta_napi_quickjs_config(env, registration->given, &config)) return false;
+        host->quickjs = ta_datamodel_ecmascript_new(&config);
+        if (host->quickjs == NULL) {
+            ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_NO_MEMORY, "no memory for the ecmascript datamodel"});
             return false;
         }
-        host->datamodels[0] = (ta_datamodel_binding){ta_napi_native_vtable(), &host->native};
-        return true;
+        host->datamodels[index] = ta_datamodel_ecmascript_binding(host->quickjs);
     }
-    ta_datamodel_ecmascript_config config;
-    if (!ta_napi_quickjs_config(env, limits, &config)) return false;
-    host->quickjs = ta_datamodel_ecmascript_new(&config);
-    if (host->quickjs == NULL) {
-        ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_NO_MEMORY, "no memory for the quickjs datamodel"});
+    host->kinds[index] = registration->kind;
+    host->datamodel_count = index + 1;
+    return true;
+}
+
+/* options.datamodels: the datamodels the host registers, in the order
+ * given, each with its options ({ecmascript: {maxOps, memoryLimit,
+ * stackLimit, realm}, node: {}}); absent, ecmascript alone, so a host runs
+ * no chart in the application's engine unless it says so. */
+static bool ta_napi_host_datamodels(napi_env env, ta_napi_host *host, const ta_napi_options *options) {
+    napi_value given = ta_napi_option(env, options, "datamodels"), names, name, value;
+    uint32_t count = 0;
+    bool array = false;
+    if (ta_napi_is(env, given, napi_undefined))
+        return ta_napi_host_register(env, host, &(ta_napi_registration){TA_NAPI_DATAMODEL_ECMASCRIPT, given});
+    if (!ta_napi_is(env, given, napi_object) || napi_is_array(env, given, &array) != napi_ok || array ||
+        napi_get_all_property_names(env, given, napi_key_own_only, napi_key_enumerable | napi_key_skip_symbols,
+                                    napi_key_numbers_to_strings, &names) != napi_ok ||
+        napi_get_array_length(env, names, &count) != napi_ok || count == 0) {
+        napi_throw_type_error(env, NULL, "datamodels is an object of the datamodels the host registers, each with its options: "
+                                         "{ecmascript: {...}, node: {}}");
         return false;
     }
-    host->datamodels[0] = ta_datamodel_ecmascript_binding(host->quickjs);
+    if (!ta_napi_only_known(env, given, &(ta_napi_known){"datamodel", ta_napi_datamodel_names, TA_NAPI_DATAMODEL_KINDS}))
+        return false;
+    for (uint32_t i = 0; i < count; i++) {
+        if (napi_get_element(env, names, i, &name) != napi_ok || napi_get_property(env, given, name, &value) != napi_ok) return false;
+        int kind = ta_napi_choose(env, name, &(ta_napi_choice){"datamodels names ecmascript and node only", ta_napi_datamodel_names,
+                                                              TA_NAPI_DATAMODEL_KINDS});
+        if (kind < 0 || !ta_napi_host_register(env, host, &(ta_napi_registration){(ta_napi_datamodel_kind)kind, value}))
+            return false;
+    }
     return true;
 }
 
@@ -804,11 +887,34 @@ static bool ta_napi_host_keep(napi_env env, napi_value self, napi_value handlers
     return napi_define_properties(env, self, 1, &property) == napi_ok;
 }
 
+/* options.modules: the application's modules, checked in its realm (the
+ * kit's `checked`: frozen, each function synchronous), kept on the
+ * handlers object and installed in the "node" datamodel's shared context
+ * before any chart attaches. A host without the "node" datamodel refuses
+ * them: no other datamodel calls them. */
+typedef struct ta_napi_modules_given {
+    const ta_napi_options *options;
+    napi_value handlers;
+} ta_napi_modules_given;
+
+static bool ta_napi_host_modules(napi_env env, ta_napi_host *host, const ta_napi_modules_given *given) {
+    napi_value modules = ta_napi_option(env, given->options, "modules"), checked;
+    if (ta_napi_is(env, modules, napi_undefined)) return true;
+    bool node = false;
+    for (uint32_t i = 0; i < host->datamodel_count; i++) node = node || host->kinds[i] == TA_NAPI_DATAMODEL_NODE;
+    if (!node) {
+        napi_throw_type_error(env, NULL, "modules are the \"node\" datamodel's: register it with datamodels: {node: {}}");
+        return false;
+    }
+    return (checked = ta_napi_realm_modules(&host->native, modules)) != NULL &&
+           napi_set_named_property(env, given->handlers, "modules", checked) == napi_ok;
+}
+
 /* new Host(config, options) */
 static napi_value ta_napi_host_new(napi_env env, napi_callback_info info) {
     static const char *const known[] = {"ioProcessors", "transport", "log", "clock", "telemetry", "wake",
-                                        "migrated", "migrationDone", "services", "datamodel", "quickjs",
-                                        "done", "error", "handlerError", "idle"};
+                                        "migrated", "migrationDone", "services", "datamodels",
+                                        "done", "error", "handlerError", "idle", "modules"};
     size_t argc = 2;
     napi_value argv[2] = {NULL, NULL}, self, target, handlers, undefined;
     /* Host.restore's snapshot, taken before any JavaScript runs: a Host made
@@ -842,7 +948,8 @@ static napi_value ta_napi_host_new(napi_env env, napi_callback_info info) {
     memset(host, 0, sizeof *host);
     host->env = env;
     host->native.host = host;
-    host->allocator = allocator;
+    host->counted.given = allocator;
+    host->allocator = ta_napi_counted_allocator(&host->counted);
     host->deadline = UINT64_MAX;
     host->telemetry = !ta_napi_is(env, ta_napi_option(env, &options, "telemetry"), napi_undefined);
     ta_growable_arena_config arena = {sizeof arena, 0, 16384, &host->allocator};
@@ -854,7 +961,7 @@ static napi_value ta_napi_host_new(napi_env env, napi_callback_info info) {
 
     napi_value effective = NULL;
     if (restoring != NULL) restoring->config = argv[0];
-    bool ok = ta_napi_host_datamodel(env, host, &options) &&
+    bool ok = ta_napi_host_datamodels(env, host, &options) && ta_napi_host_modules(env, host, &(ta_napi_modules_given){&options, handlers}) &&
               (restoring != NULL ? ta_napi_host_restore_core(env, host, restoring) : ta_napi_host_create(env, host, argv[0]));
     if (ok) {
         /* the config read in a call's frame: a mark, so its scratch goes */
@@ -979,14 +1086,50 @@ static napi_value ta_napi_host_ticks(napi_env env, napi_callback_info info) {
 }
 
 /* host.quickjsHeapBytes: the bytes the quickjs engine has allocated
- * (ta_datamodel_ecmascript_heap_bytes, O(1)); undefined on a native host
- * and on a closed one. */
+ * (ta_datamodel_ecmascript_heap_bytes, O(1)); 0 on a host that did not
+ * register "ecmascript", undefined on a closed one. */
 static napi_value ta_napi_host_quickjs_heap(napi_env env, napi_callback_info info) {
     ta_napi_host *host = ta_napi_host_of(env, &(ta_napi_host_check){ta_napi_this(env, info), false});
     napi_value result = NULL;
     if (host == NULL) return NULL;
-    if (host->quickjs == NULL || host->host == NULL) napi_get_undefined(env, &result);
-    else napi_create_double(env, (double)ta_datamodel_ecmascript_heap_bytes(host->quickjs), &result);
+    if (host->host == NULL) napi_get_undefined(env, &result);
+    else napi_create_double(env, host->quickjs != NULL ? (double)ta_datamodel_ecmascript_heap_bytes(host->quickjs) : 0.0, &result);
+    return result;
+}
+
+/* host.quickjsHeapBlocks: the blocks the quickjs engine holds
+ * (ta_datamodel_ecmascript_heap_blocks, O(1)); each costs the C library's
+ * header beside its bytes. 0 on a host that did not register "ecmascript",
+ * undefined on a closed one. */
+static napi_value ta_napi_host_quickjs_blocks(napi_env env, napi_callback_info info) {
+    ta_napi_host *host = ta_napi_host_of(env, &(ta_napi_host_check){ta_napi_this(env, info), false});
+    napi_value result = NULL;
+    if (host == NULL) return NULL;
+    if (host->host == NULL) napi_get_undefined(env, &result);
+    else napi_create_double(env, host->quickjs != NULL ? (double)ta_datamodel_ecmascript_heap_blocks(host->quickjs) : 0.0, &result);
+    return result;
+}
+
+/* The addon's bindingMemory(host): {bytes, peak, blocks} of the binding's
+ * own blocks of a Host (addon.h, ta_napi_counted). lib/direct.mjs does not
+ * export it: the binding's tests load the addon to read it (no public
+ * API). Valid on a closed host too: its bytes are then 0. */
+static napi_value ta_napi_binding_memory(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {NULL};
+    if (napi_get_cb_info(env, info, &argc, argv, NULL, NULL) != napi_ok) return NULL;
+    ta_napi_host *host = ta_napi_host_of(env, &(ta_napi_host_check){argc >= 1 ? argv[0] : NULL, false});
+    if (host == NULL) return NULL;
+    const struct {
+        const char *name;
+        uint64_t value;
+    } fields[] = {{"bytes", host->counted.bytes}, {"peak", host->counted.peak}, {"blocks", host->counted.blocks}};
+    napi_value result, value;
+    if (napi_create_object(env, &result) != napi_ok) return NULL;
+    for (size_t i = 0; i < sizeof fields / sizeof fields[0]; i++)
+        if (napi_create_double(env, (double)fields[i].value, &value) != napi_ok ||
+            napi_set_named_property(env, result, fields[i].name, value) != napi_ok)
+            return NULL;
     return result;
 }
 
@@ -1017,6 +1160,7 @@ static bool ta_napi_session_chart(ta_napi_host *host, uint64_t session, ta_host_
 
 bool ta_napi_host_payload(napi_env env, ta_napi_host *host, ta_napi_payload_for *target) {
     target->payload = 0;
+    target->datamodel = TA_NIL;
     if (target->value == NULL || ta_napi_is(env, target->value, napi_undefined)) return true;
     ta_host_chart_ref chart = target->chart;
     if (target->session != 0 && !ta_napi_session_chart(host, target->session, &chart)) {
@@ -1024,13 +1168,19 @@ bool ta_napi_host_payload(napi_env env, ta_napi_host *host, ta_napi_payload_for 
         return false;
     }
     ta_string_view datamodel = ta_napi_chart_datamodel(host, chart);
-    if (datamodel.length != 10 || memcmp(datamodel.pointer, "ecmascript", 10) != 0) {
+    uint32_t index = TA_NIL;
+    for (uint32_t kind = 0; kind < TA_NAPI_DATAMODEL_KINDS && index == TA_NIL; kind++)
+        if (datamodel.length == strlen(ta_napi_datamodel_names[kind]) &&
+            memcmp(datamodel.pointer, ta_napi_datamodel_names[kind], datamodel.length) == 0)
+            index = ta_napi_datamodel_index(host, (ta_napi_datamodel_kind)kind);
+    if (index == TA_NIL) {
         napi_throw_type_error(env, NULL, "the chart's datamodel takes no data");
         return false;
     }
-    /* the native datamodel copies the value into its shared context;
+    target->datamodel = index;
+    /* the node datamodel copies the value into its shared context;
      * quickjs takes CBOR in the call's arena (AGENTS.md, "The binding's memory") */
-    if (host->datamodel == TA_NAPI_DATAMODEL_NATIVE) return ta_napi_native_payload(&host->native, target->value, &target->payload);
+    if (host->kinds[index] == TA_NAPI_DATAMODEL_NODE) return ta_napi_native_payload(&host->native, target->value, &target->payload);
     ta_cbor_writer writer;
     ta_cbor_writer_init(&writer, (ta_buffer){NULL, 0, 0}, &host->arena_allocator);
     bool ok = ta_napi_value_write(env, target->value, &(ta_napi_writing){&writer, &host->arena, false, NULL, true}); /* an Address: tag 32, its text to quickjs */
@@ -1047,9 +1197,9 @@ bool ta_napi_host_payload(napi_env env, ta_napi_host *host, ta_napi_payload_for 
     return ok;
 }
 
-void ta_napi_host_payload_release(ta_napi_host *host, ta_payload payload) {
-    if (payload == 0 || host->host == NULL) return;
-    host->datamodels[0].vtable->release(host->datamodels[0].datamodel, payload);
+void ta_napi_host_payload_release(ta_napi_host *host, ta_payload payload, uint32_t datamodel) {
+    if (payload == 0 || host->host == NULL || datamodel >= host->datamodel_count) return;
+    host->datamodels[datamodel].vtable->release(host->datamodels[datamodel].datamodel, payload);
 }
 
 /* ---- inputs ------------------------------------------------------------------------- */
@@ -1124,8 +1274,17 @@ static napi_value ta_napi_host_add_image(napi_env env, napi_callback_info info) 
     ta_napi_bytes image = {"addImage takes the image's bytes: a Uint8Array or an ArrayBuffer", {NULL, 0}};
     if (ta_napi_bytes_of(env, arguments.argv[0], &image)) {
         uint32_t segment = 0;
-        ta_status status = ta_host_add_image(call.host->host, image.view, &segment);
-        if (status != TA_OK) ta_napi_throw(env, &(ta_napi_refusal){status, "the image was refused"});
+        /* the host's sentence for a chart it refuses, as a C string in the call's arena */
+        enum { TA_NAPI_REFUSAL_ROOM = 1024 };
+        char *room = ta_growable_arena_alloc(&call.host->arena, TA_NAPI_REFUSAL_ROOM + 1, 1);
+        ta_buffer refusal = {room, room != NULL ? TA_NAPI_REFUSAL_ROOM : 0, 0};
+        ta_status status = ta_host_add_image(call.host->host, &(ta_host_image_input){image.view, &refusal}, &segment);
+        const char *message = "the image was refused";
+        if (status == TA_ERROR_UNSUPPORTED && room != NULL && refusal.length > 0) {
+            room[refusal.length < refusal.capacity ? refusal.length : refusal.capacity] = 0;
+            message = room;
+        }
+        if (status != TA_OK) ta_napi_throw(env, &(ta_napi_refusal){status, message});
         else napi_create_uint32(env, segment, &result);
     }
     ta_napi_leave(&call);
@@ -1365,7 +1524,12 @@ static napi_value ta_napi_host_hibernate(napi_env env, napi_callback_info info) 
                                                              "macrostep, an invoked child), or not resident"
                                                            : "the hibernation was refused";
             if (status == TA_ERROR_UNSUPPORTED) {
-                const char *reason = host->quickjs != NULL ? ta_datamodel_ecmascript_last_error(host->quickjs) : host->native.reason;
+                ta_host_chart_ref chart = {0, 0};
+                ta_string_view datamodel = ta_napi_session_chart(host, session, &chart) ? ta_napi_chart_datamodel(host, chart)
+                                                                                        : (ta_string_view){NULL, 0};
+                bool node = datamodel.length == 4 && memcmp(datamodel.pointer, "node", 4) == 0;
+                const char *reason = node ? host->native.reason
+                                     : host->quickjs != NULL ? ta_datamodel_ecmascript_last_error(host->quickjs) : NULL;
                 if (reason != NULL && reason[0] != '\0') message = reason;
             }
             ta_napi_throw(env, &(ta_napi_refusal){status, message});
@@ -1387,11 +1551,15 @@ static napi_value ta_napi_host_wake(napi_env env, napi_callback_info info) {
     ta_napi_bytes blob = {"wake takes the blob hibernate gave: a Uint8Array or an ArrayBuffer", {NULL, 0}};
     if (ta_napi_session_of(env, arguments.argv[0], &session)) {
         if (ta_napi_bytes_of(env, arguments.argv[1], &blob)) {
+            call.host->native.reason[0] = '\0';
             ta_status status = ta_host_wake(call.host->host, session, blob.view);
             if (status == TA_OK) ta_napi_schedule(env, call.host); /* its mailbox runs at the next turn */
-            result = ta_napi_input_status(env, &(ta_napi_refusal){status, "the wake was refused (TA_ERROR_STATE: the session "
-                                                                          "is not hibernated; TA_ERROR_INVALID: not its blob; "
-                                                                          "TA_ERROR_STALE: not its latest blob)"});
+            const char *reason = call.host->native.reason; /* the "node" datamodel's, when it refused the blob */
+            result = ta_napi_input_status(env, &(ta_napi_refusal){status, status == TA_ERROR_INVALID && reason[0] != '\0'
+                                                                              ? reason
+                                                                              : "the wake was refused (TA_ERROR_STATE: the session "
+                                                                                "is not hibernated; TA_ERROR_INVALID: not its blob; "
+                                                                                "TA_ERROR_STALE: not its latest blob)"});
         }
     }
     ta_napi_leave(&call);
@@ -1520,14 +1688,14 @@ static napi_value ta_napi_host_spawn(napi_env env, napi_callback_info info) {
         spawn.chart = (uint32_t)chart.value;
         spawn.name = name.view;
         spawn.traceparent = traceparent.view;
-        ta_napi_payload_for params = {0, {spawn.segment, spawn.chart}, ta_napi_option(env, &options, "params"), 0};
+        ta_napi_payload_for params = {0, {spawn.segment, spawn.chart}, ta_napi_option(env, &options, "params"), 0, TA_NIL};
         if (ta_napi_host_payload(env, host, &params)) {
             uint64_t session = 0;
             spawn.params = params.payload; /* moved to core on success */
             ta_napi_advance(env, host);
             ta_status status = ta_host_spawn(host->host, &spawn, &session);
             if (status != TA_OK) {
-                ta_napi_host_payload_release(host, params.payload); /* still ours */
+                ta_napi_host_payload_release(host, params.payload, params.datamodel); /* still ours */
                 ta_napi_throw(env, &(ta_napi_refusal){status, "the spawn was refused"});
             } else {
                 ta_napi_schedule(env, host);
@@ -1545,7 +1713,8 @@ static napi_value ta_napi_host_spawn(napi_env env, napi_callback_info info) {
  * needs releasing when an earlier field is refused). */
 typedef struct ta_napi_event {
     napi_value target, name, data, sendid, origin, traceparent;
-    ta_event_in in; /* out */
+    ta_event_in in;     /* out */
+    uint32_t datamodel; /* out: in.data's datamodel (ta_napi_payload_for) */
 } ta_napi_event;
 
 /* An event's target: a session (a bigint or a safe integer), or a local address (a string
@@ -1589,9 +1758,10 @@ static bool ta_napi_event_of(napi_env env, const ta_napi_call *call, ta_napi_eve
     in->sendid = sendid.view;
     in->origin = origin.view;
     in->traceparent = traceparent.view;
-    ta_napi_payload_for payload = {in->session, {0, 0}, event->data, 0};
+    ta_napi_payload_for payload = {in->session, {0, 0}, event->data, 0, TA_NIL};
     if (!ta_napi_host_payload(env, host, &payload)) return false;
     in->data = payload.payload;
+    event->datamodel = payload.datamodel;
     return true;
 }
 
@@ -1640,7 +1810,7 @@ static napi_value ta_napi_host_send(napi_env env, napi_callback_info info) {
     }
     if (ok && ta_napi_event_of(env, &call, &event)) {
         ta_status status = ta_host_send(call.host->host, &event.in);
-        if (status != TA_OK) ta_napi_host_payload_release(call.host, event.in.data); /* still ours */
+        if (status != TA_OK) ta_napi_host_payload_release(call.host, event.in.data, event.datamodel); /* still ours */
         else ta_napi_schedule(env, call.host);
         result = ta_napi_input_status(env, &(ta_napi_refusal){status, "the send was refused"});
     }
@@ -1688,9 +1858,10 @@ static int64_t ta_napi_send_slice(napi_env env, const ta_napi_call *call, const 
     ta_napi_host *host = call->host;
     ta_growable_arena_mark mark = ta_growable_arena_position(&host->arena);
     ta_event_in *events = (ta_event_in *)ta_growable_arena_alloc(&host->arena, sizeof(ta_event_in) * TA_NAPI_SLICE, 8);
+    uint32_t *datamodels = (uint32_t *)ta_growable_arena_alloc(&host->arena, sizeof(uint32_t) * TA_NAPI_SLICE, 8);
     uint32_t made = 0;
     int64_t taken = -1;
-    if (events == NULL) ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_NO_MEMORY, "no memory for the events"});
+    if (events == NULL || datamodels == NULL) ta_napi_throw(env, &(ta_napi_refusal){TA_ERROR_NO_MEMORY, "no memory for the events"});
     else {
         for (; made < slice->count; made++) {
             napi_value item;
@@ -1700,9 +1871,10 @@ static int64_t ta_napi_send_slice(napi_env env, const ta_napi_call *call, const 
                 !ta_napi_message_of(env, item, &event) || !ta_napi_event_of(env, call, &event))
                 break;
             events[made] = event.in;
+            datamodels[made] = event.datamodel;
         }
         if (made == slice->count) taken = ta_host_send_many(host->host, events, made);
-        for (uint32_t i = taken < 0 ? 0 : (uint32_t)taken; i < made; i++) ta_napi_host_payload_release(host, events[i].data);
+        for (uint32_t i = taken < 0 ? 0 : (uint32_t)taken; i < made; i++) ta_napi_host_payload_release(host, events[i].data, datamodels[i]);
     }
     ta_napi_arena_release(&host->arena, mark, TA_NAPI_ARENA_UNCAPPED);
     return taken;
@@ -1781,9 +1953,27 @@ static bool ta_napi_quickjs_state(napi_env env, ta_napi_host *host, ta_cbor_writ
     return status == TA_OK;
 }
 
+/* The node datamodel's state as bytes in `writer` (ta_napi_native_snapshot's
+ * map, written on its own first, so a restore reads each datamodel's state
+ * as one byte string); false with an exception pending. */
+static bool ta_napi_node_state(napi_env env, ta_napi_host *host, ta_cbor_writer *writer) {
+    ta_cbor_writer inner;
+    ta_cbor_writer_init(&inner, (ta_buffer){NULL, 0, 0}, &host->allocator);
+    bool ok = ta_napi_native_snapshot(&host->native, &inner);
+    ta_bytes bytes = {NULL, 0};
+    ta_status status = ok ? ta_cbor_writer_bytes(&inner, &bytes) : TA_OK;
+    if (ok && status != TA_OK) {
+        ta_napi_throw(env, &(ta_napi_refusal){status, "no memory for the node datamodel's state"});
+        ok = false;
+    }
+    if (ok) ta_cbor_write_bytes(writer, bytes);
+    ta_cbor_writer_free(&inner);
+    return ok;
+}
+
 /* host.snapshot() -> Buffer: ta_host_snapshot_pack of the whole host, with
- * the datamodel's state ({"native": its map} or {"quickjs": its bytes},
- * labelled tinyactors-napi), the images, the system id and the host's
+ * the state of every datamodel it registered, in their order ({"quickjs":
+ * its bytes, "node": its map}, labelled tinyactors-napi), the images, the system id and the host's
  * time (its clocks advanced first, so it is the time of the call), written
  * once into the Buffer. A quiescent host only: from a
  * handler (a batch is open), with an effect or a reply pending, or during
@@ -1805,11 +1995,14 @@ static napi_value ta_napi_host_snapshot(napi_env env, napi_callback_info info) {
     ta_napi_advance(env, host); /* the snapshot's time is now, not the last turn's */
     ta_cbor_writer writer; /* through the host's allocator: a snapshot's size is no call's scratch */
     ta_cbor_writer_init(&writer, (ta_buffer){NULL, 0, 0}, &host->allocator);
-    const char *key = ta_napi_state_keys[host->datamodel];
-    ta_cbor_write_map(&writer, 1);
-    ta_cbor_write_text(&writer, (ta_string_view){key, strlen(key)});
-    bool ok = host->datamodel == TA_NAPI_DATAMODEL_NATIVE ? ta_napi_native_snapshot(&host->native, &writer)
-                                                          : ta_napi_quickjs_state(env, host, &writer);
+    ta_cbor_write_map(&writer, host->datamodel_count);
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < host->datamodel_count; i++) {
+        const char *key = ta_napi_state_keys[host->kinds[i]];
+        ta_cbor_write_text(&writer, (ta_string_view){key, strlen(key)});
+        ok = host->kinds[i] == TA_NAPI_DATAMODEL_NODE ? ta_napi_node_state(env, host, &writer)
+                                                      : ta_napi_quickjs_state(env, host, &writer);
+    }
     ta_bytes state = {NULL, 0};
     ta_status status = ok ? ta_cbor_writer_bytes(&writer, &state) : TA_OK;
     if (ok && status != TA_OK) {
@@ -1885,6 +2078,7 @@ napi_status ta_napi_host_define(napi_env env, napi_value exports) {
         {"ticksPerSecond", NULL, NULL, ta_napi_host_ticks, NULL, NULL, napi_configurable, NULL},
         {"nextDeadline", NULL, NULL, ta_napi_host_next_deadline, NULL, NULL, napi_configurable, NULL},
         {"quickjsHeapBytes", NULL, NULL, ta_napi_host_quickjs_heap, NULL, NULL, napi_configurable, NULL},
+        {"quickjsHeapBlocks", NULL, NULL, ta_napi_host_quickjs_blocks, NULL, NULL, napi_configurable, NULL},
         {"now", NULL, ta_napi_host_now, NULL, NULL, NULL, napi_default_method, NULL},
         {"idle", NULL, ta_napi_host_idle, NULL, NULL, NULL, napi_default_method, NULL},
         {"addImage", NULL, ta_napi_host_add_image, NULL, NULL, NULL, napi_default_method, NULL},
@@ -1917,5 +2111,9 @@ napi_status ta_napi_host_define(napi_env env, napi_value exports) {
     napi_status status = napi_define_class(env, "Host", NAPI_AUTO_LENGTH, ta_napi_host_new, NULL, count, properties, &class);
     if (status == napi_ok) status = ta_napi_methods_define(env, class);
     if (status == napi_ok) status = napi_set_named_property(env, exports, "Host", class);
+    napi_value memory;
+    if (status == napi_ok)
+        status = napi_create_function(env, "bindingMemory", NAPI_AUTO_LENGTH, ta_napi_binding_memory, NULL, &memory);
+    if (status == napi_ok) status = napi_set_named_property(env, exports, "bindingMemory", memory);
     return status;
 }

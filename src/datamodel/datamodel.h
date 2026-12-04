@@ -1,5 +1,5 @@
-/* The native "ecmascript" datamodel's own declarations (AGENTS.md, "The
- * native "ecmascript" datamodel"): what its files share. Of core it calls
+/* What the "node" datamodel's files share (AGENTS.md, "The "node"
+ * datamodel"). Of core it calls
  * only ta_datamodel_environment_*, ta_image_*, ta_cbor_* and ta_table_*,
  * txml's txml_* for XML content, and the addon's own ta_napi_*
  * (tools/lint/rules/datamodel-calls-environment-and-node-api.yml).
@@ -7,15 +7,14 @@
  * Where a chart evaluates: in the host's one shared node:vm context. Each
  * session is a scope object made by its chart's constructor, and each
  * expression is one function of the scope, compiled at its first
- * evaluation, sloppy outside (`with (scope)`) and strict inside. The
- * functions a chart-level <script> declares are the chart's helpers, made
- * once per chart on its scopes' prototype; a script's top-level vars are
- * the session's variables, and its let, const and class are refused (the
- * script's error.execution).
+ * evaluation, sloppy outside (`with (scope)`) and strict inside. A
+ * <script>, chart-level or not, is compiled the same way, as a function
+ * body: what it declares is its run's own, and a session's state is its
+ * <data> (and the names its <foreach>es bind).
  *
  * The context runs the realm's script (realms.c, its "kit"): what is made
  * with the context's constructors (copies of values, scopes, _event, XML
- * nodes) and what a script declares are the kit's. */
+ * nodes) is the kit's. */
 #ifndef TA_NAPI_DATAMODEL_H
 #define TA_NAPI_DATAMODEL_H
 
@@ -23,15 +22,12 @@
 
 /* A chart's record, the JavaScript array its row references:
  *   [0] the constructor of its scopes;
- *   [1] per expression: its compiled function; null when it did not
- *       compile, a string (the refusal) for a script the datamodel refuses;
+ *   [1] per expression and script: its compiled function; null when it
+ *       did not compile;
  *   [2] per location: the same for its setter;
  *   [3] the strings of its events' names, by the image's name id;
  *   [4], [5] the invoke ids and origins of the events from its invokes, by
- *       the invoke's slot;
- *   [6] per script: the head and tail its source is compiled between (the
- *       kit's `script`), or a string, the refusal; undefined for a script
- *       that does not parse. */
+ *       the invoke's slot. */
 enum {
     TA_NAPI_CHART_SHAPE,
     TA_NAPI_CHART_GETTERS,
@@ -39,7 +35,6 @@ enum {
     TA_NAPI_CHART_NAMES,
     TA_NAPI_CHART_INVOKEIDS,
     TA_NAPI_CHART_ORIGINS,
-    TA_NAPI_CHART_SCRIPTS,
     TA_NAPI_CHART_RECORD
 };
 

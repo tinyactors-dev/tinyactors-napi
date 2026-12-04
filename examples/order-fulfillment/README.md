@@ -39,7 +39,7 @@ gateway's ledger at the end of a run.
 | [`shop.mjs`](shop.mjs) | the application: the host, the services and I/O processors the chart uses, placing and cancelling orders |
 | [`world.mjs`](world.mjs) | stand-ins for a payment provider and a warehouse system, so the example needs no network |
 | [`main.mjs`](main.mjs) | a day at the shop on the real clock, with a flaky gateway and customers who cancel at random |
-| [`test.mjs`](test.mjs) | each tricky case on a `SimulatedClock`, on both datamodels |
+| [`test.mjs`](test.mjs) | each tricky case on a `SimulatedClock` |
 
 ## The tinyactors features it uses, and why
 
@@ -74,8 +74,12 @@ gateway's ledger at the end of a run.
   `host.nextDeadline`.
 - **The typed method `actorState`** in the test, to check the state an
   order is in between steps.
-- **Both datamodels:** the test runs every case on the native datamodel and
-  on quickjs.
+- **A portable chart** (`datamodel="ecmascript"`, QuickJS): the order's
+  logic is its own (its states, timers and one total summed in a
+  `<script>`), and its values are plain data, so it runs sandboxed on the
+  host's default datamodel and the same in any host or binding. The
+  application's part is behind the services and I/O processors, not in
+  the chart.
 
 ## Run it
 

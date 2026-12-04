@@ -1,16 +1,15 @@
-// The realm's script of the native "ecmascript" datamodel (AGENTS.md, "The
-// native "ecmascript" datamodel"; src/datamodel/realms.c): run once in every
+// The realm's script of the "node" datamodel (AGENTS.md, "The "node"
+// datamodel"; src/datamodel/realms.c): run once in every
 // node:vm context the datamodel makes (the host's one shared context), with
 // In() as its argument. It returns the context's kit, the functions that
 // make what must be made with that context's constructors: copies of values
 // crossing between actors, the scopes of a chart (one constructor per
 // chart, over a frozen prototype of null prototype holding the system
-// variables and the chart's helpers), the system variables of a session,
-// _event, and XML documents; and what a chart's scripts declare, asked of
-// the engine (the binding parses no JavaScript). It runs in the
-// application's realm too, once, for the copies the application reads and
-// the compile call's advice. The build embeds it in the addon
-// (mise/napi.rb); it is not shipped as a file.
+// variables), the system variables of a session, _event, and XML
+// documents. It runs in the
+// application's realm too, once, for the copies the application reads.
+// The build embeds it in the addon (mise/napi.rb); it is not shipped as a
+// file.
 (function tinyactorsRealm(In, Address) {
   'use strict';
   const LINK = Symbol('tinyactors.session');
@@ -21,7 +20,6 @@
   const source = Function.prototype.toString;
   const isArray = Array.isArray;
   const isView = ArrayBuffer.isView;
-  const Code = Function; // this context's: what it compiles is this context's
 
   // The errors copy throws for a value that cannot cross, by status: an
   // input refused with them throws a TinyactorsError of that status.
@@ -218,115 +216,152 @@
     In: { value: In, enumerable: true },
   }));
 
-  // ---- what a script declares ----------------------------------------------
+  // ---- the host's modules -------------------------------------------------
 
-  // Whether `body` parses as a function body of this context, nothing run.
-  function parses(body) {
+  // The application's modules checked, in the application's realm, at the
+  // host's creation: {name: {function name: function}}, frozen, of each
+  // module its own enumerable properties whose values are functions. A
+  // function whose tag says async or generator is refused: a module's
+  // function runs inside a run, and asynchronous work belongs to services
+  // and I/O processors.
+  const SYNCHRONOUS = '[object Function]';
+  function checked(given) {
+    if (given === null || typeof given !== 'object' || isArray(given))
+      throw new TypeError('modules is an object of a name -> its module, an object of functions');
+    const made = create(null);
+    for (const name of keys(given)) {
+      const module = given[name];
+      if (module === null || (typeof module !== 'object' && typeof module !== 'function'))
+        throw new TypeError('modules.' + name + ' is an object of functions');
+      const functions = create(null);
+      for (const key of keys(module)) {
+        const value = module[key];
+        if (typeof value !== 'function') continue;
+        const kind = tag.call(value);
+        if (kind !== SYNCHRONOUS)
+          throw new TypeError('modules.' + name + '.' + key + ' is ' + (kind === '[object AsyncFunction]' ? 'an async function'
+            : kind === '[object GeneratorFunction]' ? 'a generator function'
+              : kind === '[object AsyncGeneratorFunction]' ? 'an async generator function' : 'not a plain function (' + kind + ')') +
+            ': a module\'s function runs inside a run and returns its result; asynchronous work belongs to services and I/O processors');
+        functions[key] = value;
+      }
+      made[name] = freeze(functions);
+    }
+    return freeze(made);
+  }
+
+  // The prototype of every chart's scopes: the system variables, or, once
+  // the host's modules are installed, a frozen object over them holding
+  // each module as a frozen object of wrappers made in this context (so
+  // `pricing.constructor` is this context's Object, never the
+  // application's). The modules themselves are held weakly: the host's
+  // wrapper keeps them (AGENTS.md, "Handler closures make cycles").
+  let base = variables;
+  let moduleNames = [];
+  let modules; // a WeakRef of the checked modules
+  let scopeNow; // the evaluating session's scope (the addon's), or undefined
+  let outward; // the application realm's copy
+  let Refusal = TypeError; // the application realm's TypeError, which the view throws
+
+  // A module's function called by a chart: `this` a revocable view of the
+  // evaluating session, the arguments copied into the application's realm
+  // and the result into this context; a thenable result refused.
+  function invoke(name, key, args) {
+    const label = name + '.' + key;
+    const scope = scopeNow();
+    if (scope === undefined) throw new TypeError(label + ' runs only in an evaluation of its host\'s charts');
+    const table = modules.deref();
+    const fn = table !== undefined ? table[name][key] : undefined;
+    if (fn === undefined) throw new TypeError(label + ': the host\'s modules are gone');
+    const given = [];
+    for (let i = 0; i < args.length; i++) given.push(outward(args[i]));
+    const { proxy, revoke } = Proxy.revocable(scope, view);
+    let result;
     try {
-      Code(body); // eslint-disable-line no-new-func
+      result = Reflect.apply(fn, proxy, given);
+    } finally {
+      revoke();
+    }
+    if (result !== null && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function')
+      throw new TypeError(label + ' returned a thenable: a module\'s function runs inside a run and returns its result; ' +
+        'asynchronous work belongs to services and I/O processors');
+    return copy(result, 0);
+  }
+
+  const refused = (what) => { throw new Refusal('a module\'s view of the session ' + what); };
+  // The view a module's function gets as `this`: it reads every name of
+  // the scope (copied into the application's realm; In as it is), writes
+  // the chart's declared names only (copied into this context), and does
+  // nothing else; revoked when the call returns.
+  const view = freeze({
+    get(target, key) {
+      if (typeof key !== 'string') return undefined;
+      const value = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value : outward(value);
+    },
+    set(target, key, value) {
+      if (typeof key !== 'string' || key === '_event' || !hasOwn(target, key))
+        refused('writes only the names its chart declares (<data>, a <foreach>\'s item and index), not ' + String(key));
+      target[key] = copy(value, 0);
       return true;
-    } catch (error) {
-      if (error instanceof SyntaxError) return false;
-      throw error;
+    },
+    getOwnPropertyDescriptor(target, key) {
+      if (typeof key !== 'string' || !hasOwn(target, key)) return undefined;
+      return { value: outward(target[key]), writable: key !== '_event', enumerable: true, configurable: true };
+    },
+    ownKeys(target) { return Reflect.ownKeys(target).filter((key) => typeof key === 'string'); },
+    defineProperty() { return refused('defines no property: assign a declared name'); },
+    deleteProperty() { return refused('deletes no name'); },
+    setPrototypeOf() { return refused('keeps its prototype'); },
+    preventExtensions() { return refused('stays as it is'); },
+  });
+
+  // The host's modules installed in this context, once, before its first
+  // chart: `table` the checked modules (held weakly), `scope` the addon's
+  // function answering the evaluating session's scope, `application` the
+  // application realm's kit (its copy, and its TypeError for the view's
+  // refusals, which the module's own code catches).
+  function install(table, scope, application) {
+    const properties = {};
+    moduleNames = keys(table);
+    for (const name of moduleNames) {
+      const wrappers = {};
+      for (const key of keys(table[name])) {
+        // a method, so no constructor and no prototype of its own
+        own(wrappers, key, { [key](...args) { return invoke(name, key, args); } }[key]);
+      }
+      properties[name] = { value: freeze(wrappers), enumerable: true };
     }
+    base = freeze(create(variables, properties));
+    modules = new WeakRef(table);
+    scopeNow = scope;
+    outward = application.copy;
+    Refusal = application.TypeError;
   }
 
-  // What may be an identifier in a script's text: the candidates the
-  // engine is asked about.
-  const candidates = /[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*/gu;
-  const declaring = /\b(?:var|let|const|class|function)\b/;
-
-  // The names a script declares at its top level, asked of the engine:
-  // [functions, vars, lexicals] (let, const and class), each in the order
-  // of the text; null when the script does not parse as the strict
-  // function body the datamodel runs it as. A candidate is declared when
-  // the script followed by `let <name>` does not parse, lexically when the
-  // script followed by `var <name>` does not either; a declared var holds
-  // a function before any statement runs when it is a function
-  // declaration.
-  function declarations(source) {
-    const body = "'use strict';\n" + source;
-    if (!parses(body)) return null;
-    const functions = [], vars = [], lexicals = [];
-    if (!declaring.test(source)) return [functions, vars, lexicals];
-    const seen = new Set(), hoisted = [];
-    for (const [name] of source.matchAll(candidates)) {
-      if (seen.has(name)) continue;
-      seen.add(name);
-      if (!parses("'use strict';let " + name + ';') || parses(body + '\n;let ' + name + ';')) continue;
-      if (!parses(body + '\n;var ' + name + ';')) lexicals.push(name);
-      else hoisted.push(name);
-    }
-    if (hoisted.length) {
-      const kinds = Code("'use strict';return [" + hoisted.map((name) => 'typeof ' + name).join(',') + '];\n' + source)();
-      for (let i = 0; i < hoisted.length; i++) (kinds[i] === 'function' ? functions : vars).push(hoisted[i]);
-    }
-    return [functions, vars, lexicals];
-  }
-
-  const advised = (name) => 'declare it with <data id="' + name + '"/> instead';
-
-  // Why the native datamodel refuses a script: its first top-level let,
-  // const or class declaration; undefined when it refuses none.
-  function refusal(found) {
-    if (found === null || !found[2].length) return undefined;
-    return 'a <script> declares ' + found[2][0] + ' with let, const or class at its top level, which the native ' +
-      '"ecmascript" datamodel refuses (the script is error.execution): ' + advised(found[2][0]);
-  }
-
-  // What the compile call warns of in a script: a refusal, or its first
-  // top-level var, which the native datamodel makes a variable of the
-  // session; null for neither.
-  function advice(source) {
-    const found = declarations(source);
-    const refused = refusal(found);
-    if (refused !== undefined) return refused;
-    if (found === null || !found[1].length) return null;
-    return 'a <script> declares var ' + found[1][0] + ' at its top level, which the native "ecmascript" datamodel ' +
-      'makes a variable of the session: ' + advised(found[1][0]);
-  }
-
-  // A script as the datamodel runs it, a function of the session's scope:
-  // [functions, vars, refusal, head, tail], the head and tail around its
-  // source; null when it does not parse (its evaluation's SyntaxError). Its
-  // top-level vars are the session's variables: read from the scope before
-  // it runs and written back after, as global code would keep them.
-  function script(source) {
-    const found = declarations(source);
-    if (found === null) return null;
-    const [functions, vars] = found;
-    let head = "(function(__s){with(__s){(function(){'use strict';", tail = '\n';
-    if (vars.length) {
-      head += vars.map((name) => name + '=__s.' + name + ';').join('') + 'try{';
-      tail += '}finally{' + vars.map((name) => '__s.' + name + '=' + name + ';').join('') + '}';
-    }
-    return [functions, vars, refusal(found), head + '\n', tail + '})();}})'];
-  }
+  const SYSTEM = ['_sessionid', '_name', '_ioprocessors', '_event', 'In'];
 
   // A chart's constructor of scopes: the session's link, then every name the
-  // chart declares, then _event, so every scope of the chart has one shape.
-  // Its prototype holds the system variables and, when its chart-level
-  // scripts declare functions, those: made once per chart from each
-  // script's text ([source, function names] in `scripts`), no statement of
-  // it run, so they close over this context's globals and nothing of a
-  // session's.
-  function shape(names, scripts) {
+  // chart declares (its <data> ids and the names its <foreach>es bind), then
+  // _event, so every scope of the chart has one shape. Its prototype holds
+  // the host's modules and the system variables. A module named like a
+  // declared name, a system variable, In or a global of this context
+  // refuses the chart, naming both.
+  function shape(names) {
     const declared = [...new Set(names)];
-    let prototype = variables;
-    if (scripts.length) {
-      const helpers = {};
-      for (const [source, functions] of scripts) {
-        const made = Code("'use strict';return {" + functions.join(',') + '};\n' + source)();
-        for (const name of functions) helpers[name] = { value: made[name], enumerable: true };
-      }
-      prototype = freeze(create(variables, helpers));
+    for (const name of moduleNames) {
+      if (declared.includes(name))
+        throw new Error('the chart declares ' + name + ' (a <data> or a <foreach>\'s item or index), and the host has a module ' +
+          name + ': rename one');
+      if (SYSTEM.includes(name)) throw new Error('the host\'s module ' + name + ' has the name of the system variable ' + name + ': rename the module');
+      if (name in globalThis) throw new Error('the host\'s module ' + name + ' has the name of the global ' + name + ' of the charts\' context: rename the module');
     }
     function Scope(link) {
       this[LINK] = link;
       for (let i = 0; i < declared.length; i++) own(this, declared[i], undefined);
       defineProperty(this, '_event', { value: undefined, enumerable: true, configurable: true });
     }
-    Scope.prototype = prototype;
+    Scope.prototype = base;
     return Scope;
   }
 
@@ -376,11 +411,22 @@
     return [found, values];
   }
 
-  // A woken session's variables, `vars` of a hibernation blob (made in
-  // another realm), copied into this context: the scope keeps the names its
-  // chart declares.
+  // A woken session's variables, `vars` of a hibernation blob or a
+  // snapshot (made in another realm), copied into this context: the scope
+  // keeps the names its chart declares. It answers why the state is not its
+  // chart's when it holds a name the chart does not declare (a script's
+  // variable, written before a script's names were its own), else
+  // undefined; the caller refuses it when the state was written by this
+  // chart, and a migration's old bindings keep it.
   function restore(target, vars) {
-    for (const name of keys(vars)) if (hasOwn(target, name)) target[name] = copy(vars[name], 0);
+    let undeclared;
+    for (const name of keys(vars)) {
+      if (hasOwn(target, name) && name !== '_event') target[name] = copy(vars[name], 0);
+      else if (undeclared === undefined) undeclared = name;
+    }
+    if (undeclared === undefined) return undefined;
+    return 'the state holds the variable `' + undeclared + '`, which its chart does not declare: ' +
+      'state written before a "node" script\'s names were its own (declare it with <data id="' + undeclared + '"/>)';
   }
 
   // A woken session migrated to a new version of its chart: the old
@@ -427,12 +473,13 @@
   return freeze({
     LINK,
     objectPrototype: Object.prototype,
+    TypeError,
     copy: (value) => copy(value, 0),
     exported: (value) => exported(value, 0),
     refusal: (error) => refusals.get(error),
     shape,
-    script,
-    advice,
+    checked,
+    install,
     system,
     event,
     record,

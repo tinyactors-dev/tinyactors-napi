@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Hostile: looks for a way out of the sandbox, and reports what it
      found through its own alert. On quickjs it finds nothing; the same
-     chart on the native datamodel finds the process (README.md). -->
+     chart on the "node" datamodel finds the process (README.md). -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
        datamodel="ecmascript" name="nosy" initial="watching">
   <state id="watching">

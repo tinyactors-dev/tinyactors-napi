@@ -7,6 +7,7 @@
 // Monitor, which checks the safety and service rules as they happen.
 import { readFileSync } from 'node:fs';
 import { compileCharts, Host } from '@tinyactors/node';
+import { car, dispatch } from './modules.mjs';
 
 const chart = (name) => readFileSync(new URL(`./charts/${name}`, import.meta.url), 'utf8');
 export const CHARTS = { 'car.scxml': chart('car.scxml'), 'door.scxml': chart('door.scxml'), 'dispatcher.scxml': chart('dispatcher.scxml') };
@@ -154,13 +155,12 @@ export class Building {
   /**
    * @param {object} options
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {Partial<typeof DEFAULTS>} [options.spec] floors, cars, timings, capacity
    * @param {(line: string) => void} [options.trace] called with each report, as text
    * @param {Record<string, string>} [options.charts] the charts' texts by file name; a test
    *   gives a broken chart here to see the monitor catch it
    */
-  constructor({ clock, datamodel, spec = {}, trace, charts = CHARTS } = {}) {
+  constructor({ clock, spec = {}, trace, charts = CHARTS } = {}) {
     this.spec = { ...DEFAULTS, ...spec };
     this.clock = clock ?? { now: 0 };
     this.names = Array.from({ length: this.spec.cars }, (_, i) => `car-${i}`);
@@ -171,7 +171,11 @@ export class Building {
     this.host = new Host(compiled, {
         system: SYSTEM,
         clock,
-        datamodel,
+        // The car and the dispatcher are runtime charts ("node"), their
+        // logic the modules below; the door controller is portable
+        // ("ecmascript"): it has no logic but its states and timers.
+        datamodels: { node: {}, ecmascript: {} },
+        modules: { car, dispatch },
         ioProcessors: {
           'urn:elevator:hw': { receive: (send) => {
             const { event, data } = send;
@@ -192,7 +196,7 @@ export class Building {
     this.dispatcher = this.host.spawn('dispatcher', { name: 'dispatcher', params: { system: SYSTEM, cars: this.names } });
     this.sessions = new Map(this.names.map((car) => [car, this.host.spawn('car', {
       name: car,
-      params: { car, floors, travelMs, doorMs, dwellMs, capacity, dispatcher: `tinyactors://${SYSTEM}/@dispatcher` },
+      params: { name: car, floors, travelMs, doorMs, dwellMs, capacity, dispatcher: `tinyactors://${SYSTEM}/@dispatcher` },
     })]));
   }
 

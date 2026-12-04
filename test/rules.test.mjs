@@ -57,7 +57,7 @@ test('a Host posted to a worker arrives as a plain object, which every method re
     ]) {
       try { call(); refusals.push(name + ': not refused'); } catch (error) { refusals.push(name + ': ' + (error instanceof TypeError)); }
     }
-    const own = new m.Host([], { system: 'w', datamodel: process.env.TA_NAPI_DATAMODEL });
+    const own = new m.Host([], { system: 'w', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} } });
     const ownWorks = own.closed === false;
     own.close();
     parentPort.postMessage({ plain: Object.getPrototypeOf(posted) === Object.prototype, keys: Object.keys(posted).length, refusals, ownWorks });`,
@@ -77,13 +77,13 @@ test('a Host posted to a worker arrives as a plain object, which every method re
 
 test('a worker that ends with its hosts open frees them at its teardown, with no call of JavaScript', async () => {
   const { messages, code } = await inWorker(`
-    const chart = '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="keeper" initial="s">'
+    const chart = '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="' + (process.env.TA_NAPI_DATAMODEL ?? 'node') + '" name="keeper" initial="s">'
       + '<datamodel><data id="kept" expr="[1, {a: 2}]"/></datamodel>'
       + '<state id="s"><onentry><send event="later" delay="60s"><param name="v" expr="kept"/></send></onentry></state></scxml>';
     const compiled = m.compileCharts([{ name: 'keeper.scxml', text: chart }]);
     const hosts = [];
     for (let i = 0; i < 3; i++) {
-      const host = new m.Host([], { system: 'w' + i, datamodel: process.env.TA_NAPI_DATAMODEL, log: () => { throw new Error('a handler ran at teardown'); } });
+      const host = new m.Host([], { system: 'w' + i, datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} }, log: () => { throw new Error('a handler ran at teardown'); } });
       host.addImage(compiled.image);
       for (let j = 0; j < 20; j++) host.spawn(host.chart('keeper'), { params: { kept: { j } } });
       hosts.push(host);
@@ -99,7 +99,7 @@ test('a worker that ends with its hosts open frees them at its teardown, with no
 });
 
 test('a payload whose last reference goes is let go after the call: its value is collected', async () => {
-  if (DATAMODEL !== 'native') return; // quickjs's payloads are quickjs's values, not the engine's
+  if (DATAMODEL !== 'node') return; // quickjs's payloads are quickjs's values, not the engine's
   // The deferral itself is not observable: neither runtime runs JavaScript
   // when a reference is deleted (a FinalizationRegistry's callback is a
   // task of its own). What the drops hold must go at the flush.
@@ -288,14 +288,18 @@ test('a SimulatedClock\'s methods on another object are refused by its type tag'
   equal(clock.now, 0, 'the clock untouched');
 });
 
-test('the README says what no test can show: charts are trusted, deadlines keep a process alive, errors end it, using', () => {
+test('the README says what no test can show: charts are trusted, datamodels the sandbox boundary, modules inside the run, state in <data>, deadlines keep a process alive, errors end it, using', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8').replace(/\s+/g, ' ');
   for (const [what, said] of [
-    ['chart code is trusted, a vm context no boundary, quickjs the sandbox', /Chart code is trusted code\..*not a security boundary.*quickjs, the sandbox/],
+    ['a node chart\'s code is trusted, a vm context no boundary, an ecmascript chart sandboxed', /`"node"` chart's code is trusted code, .*not a security boundary.*`"ecmascript"` chart runs on QuickJS, the sandbox/],
+    ['datamodels is the sandbox\'s boundary: ecmascript alone unless it names node', /`datamodels` is the sandbox's boundary\..*registers `ecmascript` alone unless `datamodels` names `node`/],
+    ['a module runs inside the run, may not call its host; async work belongs to services and I/O processors',
+      /A module runs inside the host's run, and may not call its host\..*`TA_ERROR_STATE`.*Asynchronous work.*invoked service.*I\/O processor/],
+    ['state that must survive belongs in <data>', /State that must survive belongs in `<data>`\./],
     ['a pending deadline keeps the process alive until close()', /pending deadline keeps the process alive.*host\.close\(\)/],
     ['a handler\'s error ends the process by default', /A handler's error ends the process by default.*uncaughtException.*unhandledRejection/],
-    ['a script\'s top-level let, const or class is refused, a var the session\'s, a function the chart\'s helper',
-      /chart-level `<script>`'s `function`s are the chart's helpers.*top-level `var` is a variable of the session.*top-level `let`, `const` or `class` is refused/],
+    ['a node chart\'s script is a function body, its declarations its run\'s, a session\'s state its <data>',
+      /`"node"` chart's `<script>` is a function body\..*declarations are its run's own.*A session's state is its `<data>`/],
     ['the charts of a host share builtins', /The charts of a host share the builtins of its shared context/],
     ['using needs a runtime that parses it', /`using host = new Host\(\.\.\.\)` needs a runtime that parses `using`:\*\* Bun 1\.4 does, Node\.js 22 does not/],
   ]) if (!said.test(readme)) throw new Error(`the README does not say: ${what}`);

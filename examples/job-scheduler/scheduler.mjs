@@ -22,11 +22,10 @@ export class Scheduler {
    *   worker functions a job may name; each gets `{ job, payload, run,
    *   attempt, signal }` and returns a value or a promise
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {(record) => void} [options.onReport] called with every record
    *   of what happened; its error is a handler's error (README, "Errors")
    */
-  constructor({ workers, clock, datamodel, onReport } = {}) {
+  constructor({ workers, clock, onReport } = {}) {
     this.workers = workers ?? {};
     this.clock = clock;
     this.onReport = onReport;
@@ -49,7 +48,6 @@ export class Scheduler {
     this.host = new Host(compiled, {
         system: 'jobs',
         clock,
-        datamodel,
         ioProcessors: {
           'urn:jobs:run': { receive: (send) => (send.event === 'abort' ? this.#abort(send.session, send.data.runID) : this.#run(send)) },
           'urn:jobs:clock': { receive: (send) => send.answer('clock', { now: this.now() }) },

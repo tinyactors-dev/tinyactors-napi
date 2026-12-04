@@ -8,7 +8,7 @@
 // document's archived XML is read back from disk and checked.
 //
 //   node examples/document-approval/main.mjs [--documents N] [--seed S]
-//        [--datamodel native|quickjs] [--sla-ms MS] [--tick-ms MS] [--out DIR]
+//        [--sla-ms MS] [--tick-ms MS] [--out DIR]
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,13 +38,13 @@ const PEOPLE = { legal: ['lee', 'lou'], finance: ['fay', 'fred'], signoff: ['dan
  * admin view read midway, and the problems the final check found (none
  * expected).
  */
-export async function run({ documents: count = 12, seed = 1, datamodel = 'native', slaMs = 300, tickMs = 30,
+export async function run({ documents: count = 12, seed = 1, slaMs = 300, tickMs = 30,
   out, quiet = false } = {}) {
   const dir = out ?? mkdtempSync(join(tmpdir(), 'document-approval-'));
   const rand = random(seed);
   const pick = (list) => list[Math.floor(rand() * list.length)];
   const say = quiet ? () => {} : (...args) => console.log(...args);
-  const desk = new ApprovalDesk({ dir, datamodel, slaMs: { legal: slaMs, finance: slaMs, signoff: slaMs } });
+  const desk = new ApprovalDesk({ dir, slaMs: { legal: slaMs, finance: slaMs, signoff: slaMs } });
   const server = await serveAdmin(desk.host);
   const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
   say(`admin view on http://127.0.0.1:${port}/documents`);
@@ -146,15 +146,13 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
     options: {
       documents: { type: 'string', default: '12' },
       seed: { type: 'string', default: '1' },
-      datamodel: { type: 'string', default: 'native' },
       'sla-ms': { type: 'string', default: '300' },
       'tick-ms': { type: 'string', default: '30' },
       out: { type: 'string' },
     },
   });
-  const datamodel = values.datamodel === 'quickjs' ? 'quickjs' : 'native';
   const result = await run({
-    documents: Number(values.documents), seed: Number(values.seed), datamodel,
+    documents: Number(values.documents), seed: Number(values.seed),
     slaMs: Number(values['sla-ms']), tickMs: Number(values['tick-ms']), out: values.out,
   });
   process.exitCode = result.problems.length === 0 ? 0 : 1;

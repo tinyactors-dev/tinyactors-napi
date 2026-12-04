@@ -2,7 +2,7 @@
 // (docs/plan.xml, p2-hibernate; translated from
 // tinyactors-cpython/tools/stress.py).
 //
-//     node tools/stress.mjs [--actors N] [--resident R] [--events E] [--datamodel native|quickjs]
+//     node tools/stress.mjs [--actors N] [--resident R] [--events E] [--datamodel node|ecmascript]
 //                           [--sample S] [--seed K]
 //
 // The application's side of hibernation (README, "Hibernation"), as a
@@ -28,7 +28,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileCharts, Host } from '@tinyactors/node';
-import { BATCH, engine, random, Store } from './store.mjs';
+import { BATCH, datamodelOption, engine, on, random, Store } from './store.mjs';
 
 // The counter of tinyactors-cpython/tools/charts/counter.ecmascript.scxml.
 const COUNTER = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="counter" initial="s">
@@ -49,13 +49,13 @@ const COUNTER = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" da
 `;
 
 function options(argv) {
-  const given = { actors: 2_000_000, resident: 1000, events: 200_000, sample: 10_000, datamodel: 'native', seed: 1 };
+  const given = { actors: 2_000_000, resident: 1000, events: 200_000, sample: 10_000, datamodel: 'node', seed: 1 };
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
     if (!(name in given) || i + 1 >= argv.length) throw new Error(`unknown option ${argv[i]}`);
     given[name] = name === 'datamodel' ? argv[i + 1] : Number(argv[i + 1]);
   }
-  if (!['native', 'quickjs'].includes(given.datamodel)) throw new Error('--datamodel is native or quickjs');
+  datamodelOption(given.datamodel);
   return given;
 }
 
@@ -89,7 +89,7 @@ async function main() {
   const config = {
     system: { maxActors: o.actors + 4 * BATCH, maxEvents: 4096, instanceBytes: 128 * room, stringBytes: 16384 + 16 * room, tracing: false },
   };
-  const compiled = compileCharts([{ name: 'counter.scxml', text: COUNTER }]);
+  const compiled = compileCharts([{ name: 'counter.scxml', text: on(o.datamodel, COUNTER) }]);
   const host = new Host(compiled, { system: 'stress', config, ...engine(o.datamodel), log, store, resident: o.resident });
   compiled.close();
 

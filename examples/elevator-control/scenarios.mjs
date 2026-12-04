@@ -86,10 +86,10 @@ function totals() {
  * in service is never taken out, a load is read again when a car comes
  * back to service), so every scenario is a plausible day.
  */
-export async function play(scenario, { datamodel = 'native', charts } = {}) {
+export async function play(scenario, { charts } = {}) {
   const { spec, duration } = scenario;
   const clock = new SimulatedClock();
-  const building = new Building({ clock, datamodel, spec, charts });
+  const building = new Building({ clock, spec, charts });
   const { host, monitor, names } = building;
   const queue = scenario.events.map((event) => ({ ...event }));
   const result = totals();
@@ -240,16 +240,16 @@ export async function play(scenario, { datamodel = 'native', charts } = {}) {
   result.reassigned = monitor.counts.reassigned;
   result.longestWait = monitor.longestWait;
   result.events = result.inputs + monitor.counts.reports;
-  result.violations = monitor.violations.map((v) => ({ seed: scenario.seed, datamodel, ...v }));
+  result.violations = monitor.violations.map((v) => ({ seed: scenario.seed, ...v }));
   return result;
 }
 
-/** Plays the scenarios of `seeds` on `datamodel` and sums what they saw. */
-export async function playAll(seeds, { datamodel = 'native', charts } = {}) {
+/** Plays the scenarios of `seeds` and sums what they saw. */
+export async function playAll(seeds, { charts } = {}) {
   const sum = totals();
   const started = performance.now();
   for (const seed of seeds) {
-    const r = await play(generate(seed), { datamodel, charts });
+    const r = await play(generate(seed), { charts });
     for (const key of ['scenarios', 'inputs', 'steps', 'reports', 'maintenanceChecks', 'fireChecks', 'served', 'reassigned', 'events', 'macrosteps', 'doors', 'communicationErrors']) sum[key] += r[key];
     sum.longestWait = Math.max(sum.longestWait, r.longestWait);
     sum.boundMs = Math.max(sum.boundMs, r.boundMs);

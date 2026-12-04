@@ -1,12 +1,12 @@
-/* The native datamodel's expressions (AGENTS.md, "Rules the suite cannot
- * see": compiled once, lazily, as a strict function inside `with
- * (scope)`). Each expression is a vm.Script of its own, compiled at its
- * first evaluation and run once in the shared context to give a function
- * of the scope, kept in the chart's record, so a syntax error is that
- * evaluation's error.execution and the chart's other expressions still run
- * (docs/plan.xml, finding x-syntax). A script is compiled between the head
- * and tail the kit gave at chart_attach (its top-level vars read from the
- * scope and written back), or refused with the kit's reason. */
+/* The "node" datamodel's expressions and scripts (AGENTS.md, "Rules the
+ * suite cannot see": compiled once, lazily, as a strict function inside
+ * `with (scope)`). Each expression and each script is a vm.Script of its
+ * own, compiled at its first evaluation and run once in the shared context
+ * to give a function of the scope, kept in the chart's record, so a syntax
+ * error is that evaluation's error.execution and the chart's other
+ * expressions still run (docs/plan.xml, finding x-syntax). A script is a
+ * function body: what it declares is its run's own, and a session's state
+ * is its <data>. */
 #include "datamodel.h"
 
 #include <string.h>
@@ -44,7 +44,7 @@ static napi_value ta_napi_fail(napi_env env, const char *message) {
 /* The compiled form of `e` in `cache` (a JavaScript array), compiled and
  * kept there at its first use: a function of the scope, run once in the
  * shared context. Null is kept when it did not compile, so it is not
- * compiled again; a string is a refusal, thrown at each evaluation. */
+ * compiled again. */
 typedef struct ta_napi_compiled {
     napi_value cache;
     ta_napi_script_of shape;
@@ -57,11 +57,6 @@ static napi_value ta_napi_compiled_of(ta_napi_evaluation *evaluation, const ta_n
     uint32_t e = compiled->shape.index;
     if (napi_get_element(env, compiled->cache, e, &kept) != napi_ok || napi_typeof(env, kept, &type) != napi_ok) return NULL;
     if (type == napi_null) return ta_napi_fail(env, "the expression did not compile");
-    if (type == napi_string) {
-        napi_value error;
-        if (napi_create_error(env, NULL, kept, &error) == napi_ok) napi_throw(env, error);
-        return NULL;
-    }
     if (type != napi_undefined) return kept;
     napi_value made = ta_napi_script(evaluation->native, &compiled->shape), shared, context;
     if (made != NULL)
@@ -80,36 +75,6 @@ static napi_value ta_napi_compiled_of(ta_napi_evaluation *evaluation, const ta_n
     return made;
 }
 
-/* A script's function: compiled between the head and tail chart_attach
- * kept for it (the texts copied into the host's arena for the call), or
- * its refusal kept in the cache; the plain shape for a script that does
- * not parse, whose evaluation then throws the SyntaxError. */
-static napi_value ta_napi_script_function(ta_napi_evaluation *evaluation, napi_value cache, const ta_napi_script_of *plain) {
-    napi_env env = evaluation->env;
-    napi_value kept, scripts, prepared, part;
-    napi_valuetype type = napi_undefined;
-    uint32_t e = plain->index;
-    if (napi_get_element(env, cache, e, &kept) != napi_ok || napi_typeof(env, kept, &type) != napi_ok) return NULL;
-    if (type != napi_undefined) return ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, *plain});
-    if (napi_get_element(env, evaluation->record, TA_NAPI_CHART_SCRIPTS, &scripts) != napi_ok ||
-        napi_get_element(env, scripts, e, &prepared) != napi_ok || napi_typeof(env, prepared, &type) != napi_ok)
-        return NULL;
-    if (type == napi_string) { /* refused: kept, and thrown at each evaluation */
-        if (napi_set_element(env, cache, e, prepared) != napi_ok) return NULL;
-        return ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, *plain});
-    }
-    if (type != napi_object) return ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, *plain});
-    ta_growable_arena *arena = &evaluation->native->host->arena;
-    ta_growable_arena_mark mark = ta_growable_arena_position(arena);
-    ta_napi_text head = {arena, "a script's head", {NULL, 0}}, tail = {arena, "a script's tail", {NULL, 0}};
-    napi_value made = NULL;
-    if (napi_get_element(env, prepared, 0, &part) == napi_ok && ta_napi_text_of(env, part, &head) &&
-        napi_get_element(env, prepared, 1, &part) == napi_ok && ta_napi_text_of(env, part, &tail))
-        made = ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, {head.view, plain->source, tail.view, e}});
-    ta_napi_arena_release(arena, mark, TA_NAPI_ARENA_UNCAPPED);
-    return made;
-}
-
 napi_value ta_napi_evaluate(ta_napi_evaluation *evaluation, ta_expression e) {
     napi_env env = evaluation->env;
     ta_expression_info info;
@@ -120,13 +85,11 @@ napi_value ta_napi_evaluate(ta_napi_evaluation *evaluation, ta_expression e) {
     if (napi_get_undefined(env, &undefined) != napi_ok ||
         napi_get_element(env, evaluation->record, TA_NAPI_CHART_GETTERS, &cache) != napi_ok)
         return NULL;
-    if (script)
-        function = ta_napi_script_function(evaluation, cache,
-                                           &(ta_napi_script_of){TA_NAPI_TEXT(ta_napi_shared_script), info.source,
-                                                                TA_NAPI_TEXT(ta_napi_shared_script_end), e});
-    else
-        function = ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, {TA_NAPI_TEXT(ta_napi_shared_value), ta_napi_trimmed(info.source),
-                                                                                TA_NAPI_TEXT(ta_napi_shared_value_end), e}});
+    ta_napi_script_of shape = script ? (ta_napi_script_of){TA_NAPI_TEXT(ta_napi_shared_script), info.source,
+                                                           TA_NAPI_TEXT(ta_napi_shared_script_end), e}
+                                     : (ta_napi_script_of){TA_NAPI_TEXT(ta_napi_shared_value), ta_napi_trimmed(info.source),
+                                                           TA_NAPI_TEXT(ta_napi_shared_value_end), e};
+    function = ta_napi_compiled_of(evaluation, &(ta_napi_compiled){cache, shape});
     if (function == NULL || napi_call_function(env, undefined, function, 1, &evaluation->scope, &result) != napi_ok) return NULL;
     return result;
 }

@@ -15,7 +15,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { compileCharts, decode, encode, Host } from '@tinyactors/node';
 
-const COUNTER = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="counter" initial="s">
+const COUNTER = (datamodel) => `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="${datamodel}" name="counter" initial="s">
   <datamodel><data id="n" expr="0"/></datamodel>
   <state id="s">
     <transition event="inc"><assign location="n" expr="n + 1"/></transition>
@@ -25,9 +25,9 @@ const COUNTER = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" da
 
 async function count(datamodel) {
   const lines = [];
-  const host = new Host([], { system: 'smoke', datamodel, log: (entry) => lines.push(entry.text) });
+  const host = new Host([], { system: 'smoke', datamodels: { [datamodel]: {} }, log: (entry) => lines.push(entry.text) });
   try {
-    const compiled = compileCharts([{ name: 'counter.scxml', text: COUNTER }]);
+    const compiled = compileCharts([{ name: 'counter.scxml', text: COUNTER(datamodel) }]);
     try {
       host.addImage(compiled.image);
     } finally {
@@ -47,7 +47,7 @@ async function count(datamodel) {
 }
 
 const failures = [];
-for (const datamodel of ['native', 'quickjs']) {
+for (const datamodel of ['node', 'ecmascript']) {
   const lines = await count(datamodel);
   if (lines.length !== 1 || lines[0] !== '3') failures.push(`${datamodel}: the counter logged ${JSON.stringify(lines)}, not 3`);
 }

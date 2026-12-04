@@ -17,8 +17,8 @@
 //
 // A realm is made at the host's first chart, not at its creation (an
 // iframe costs about 600 KB and 3.6 ms in Chromium); the policy a page
-// runs under is checked at the host's creation (policyRefusal), in this
-// module's realm, whose policy an iframe inherits.
+// runs under is checked at a runtime chart's attach (policyRefusal), in
+// this module's realm, whose policy an iframe inherits.
 import { Address } from './address.mjs';
 import realmScript from './realm-script.mjs';
 
@@ -42,14 +42,23 @@ export function realmKind() {
   return 'global';
 }
 
-// Why a host on the native datamodel cannot run here, or null: the native
-// datamodel evaluates the charts' text, so it needs string evaluation
+// Why a runtime chart ("browser" or "node") cannot run here, or null: its
+// datamodel compiles the chart's text, so it needs string evaluation
 // (`'unsafe-eval'` in a Content Security Policy's script-src) and, on a
 // page, an iframe of the page's own origin (a CSP or iframe `sandbox`
 // without allow-same-origin gives the page an opaque origin); Trusted
 // Types enforced (`require-trusted-types-for 'script'`) refuse a string to
 // evaluate even with 'unsafe-eval'. In node and bun there is no policy.
+// A portable chart ("ecmascript") needs none of it: QuickJS compiles its
+// text inside the module. Asked at each runtime chart's attach; the
+// answer is kept, since a realm's policy does not change.
+let refusalKept;
 export function policyRefusal() {
+  if (refusalKept === undefined) refusalKept = policyOf();
+  return refusalKept;
+}
+
+function policyOf() {
   if (nodeVM() !== null) return null;
   try {
     // eslint-disable-next-line no-new-func
@@ -58,16 +67,17 @@ export function policyRefusal() {
     const text = String(error?.message ?? error);
     if (/trusted/i.test(text)) {
       return 'the page enforces Trusted Types (require-trusted-types-for \'script\'), which refuse the chart text ' +
-        'the native datamodel evaluates: use datamodel "quickjs"';
+        'a runtime chart ("browser" or "node") compiles: write the chart for "ecmascript", which QuickJS runs';
     }
     return 'the page\'s Content Security Policy refuses string evaluation (its script-src has no \'unsafe-eval\'), ' +
-      'which the native datamodel needs to evaluate the charts\' text: allow it, or use datamodel "quickjs"';
+      'which a runtime chart ("browser" or "node") needs to compile its expressions: allow it, or write the chart ' +
+      'for "ecmascript", which QuickJS runs';
   }
   // a sandboxed page's opaque origin: its iframes are cross-origin to it
   // (spike, Chromium 141: reading the iframe's eval is a SecurityError)
   if (realmKind() === 'iframe' && globalThis.origin === 'null' && globalThis.location?.protocol !== 'file:') {
-    return 'the page runs under a sandbox (CSP or iframe) without allow-same-origin: its opaque origin gives the ' +
-      'native datamodel no realm of its own; use datamodel "quickjs"';
+    return 'the page runs under a sandbox (CSP or iframe) without allow-same-origin: its opaque origin gives a ' +
+      'runtime chart ("browser" or "node") no realm of its own; write the chart for "ecmascript", which QuickJS runs';
   }
   return null;
 }

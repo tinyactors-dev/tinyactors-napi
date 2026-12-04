@@ -1,10 +1,9 @@
-/* The native datamodel's contexts (docs/plan.xml, decision d-declarations):
+/* The "node" datamodel's contexts:
  * node:vm, reached with process.getBuiltinModule (a JavaScript call made
  * with Node-API, not V8's C++ API), its contexts, and the realm's script
  * (realm.js, embedded by the build) every context runs for its kit. One
- * context per host holds every chart and session of its native datamodel.
- * What a chart's scripts declare is asked of the engine, through the kit:
- * the addon parses no JavaScript.
+ * context per host holds every chart and session of its "node" datamodel.
+ * The addon parses no JavaScript.
  * In() is one function per environment that reads the evaluating
  * datamodel from the instance, so it holds no pointer that could outlive
  * a host. */
@@ -45,6 +44,20 @@ static napi_value ta_napi_in(napi_env env, napi_callback_info info) {
         in = state != TA_NIL && ta_datamodel_environment_in(environment, state) != 0;
     }
     napi_get_boolean(env, in, &result);
+    return result;
+}
+
+/* The evaluating session's scope, for a host's module (realm.js,
+ * `invoke`): undefined outside an entry over a session. */
+static napi_value ta_napi_module_scope(napi_env env, napi_callback_info info) {
+    (void)info;
+    napi_value result = NULL;
+    ta_napi_instance *instance = ta_napi_instance_of(env);
+    if (instance == NULL) return NULL;
+    ta_napi_native *native = instance->evaluating;
+    if (native != NULL && instance->session != 0)
+        result = ta_napi_slot_value(native, &(ta_napi_slot){&native->scopes, instance->session});
+    if (result == NULL && napi_get_undefined(env, &result) != napi_ok) return NULL;
     return result;
 }
 
@@ -110,7 +123,7 @@ static bool ta_napi_keep(napi_env env, napi_value value, napi_ref *slot) {
 static ta_napi_instance *ta_napi_realm_module(napi_env env) {
     ta_napi_instance *instance = ta_napi_instance_of(env);
     if (instance == NULL || instance->realm != NULL) return instance;
-    napi_value global, process, vm = NULL, source, options, script, realms, in, json, stringify;
+    napi_value global, process, vm = NULL, source, options, script, realms, in, scope, json, stringify;
     napi_value specifier = ta_napi_string(env, (ta_string_view){"node:vm", 7});
     if (specifier == NULL || napi_get_global(env, &global) != napi_ok ||
         napi_get_named_property(env, global, "process", &process) != napi_ok)
@@ -122,11 +135,13 @@ static ta_napi_instance *ta_napi_realm_module(napi_env env) {
         (script = ta_napi_compile_script(env, &(ta_napi_compiling){vm, source, options})) == NULL ||
         (realms = ta_napi_construct(env, "WeakSet", NULL)) == NULL ||
         napi_create_function(env, "In", NAPI_AUTO_LENGTH, ta_napi_in, NULL, &in) != napi_ok ||
+        napi_create_function(env, "scope", NAPI_AUTO_LENGTH, ta_napi_module_scope, NULL, &scope) != napi_ok ||
         napi_get_named_property(env, global, "JSON", &json) != napi_ok ||
         napi_get_named_property(env, json, "stringify", &stringify) != napi_ok)
         return NULL;
     if (!ta_napi_keep(env, vm, &instance->vm) || !ta_napi_keep(env, realms, &instance->realms) ||
-        !ta_napi_keep(env, in, &instance->in) || !ta_napi_keep(env, stringify, &instance->stringify) ||
+        !ta_napi_keep(env, in, &instance->in) || !ta_napi_keep(env, scope, &instance->scope) ||
+        !ta_napi_keep(env, stringify, &instance->stringify) ||
         !ta_napi_keep(env, script, &instance->realm))
         return NULL;
     return instance;
@@ -182,6 +197,18 @@ napi_value ta_napi_native_exported(ta_napi_native *native, ta_payload payload) {
     if (value == NULL || napi_typeof(env, value, &type) != napi_ok || (type != napi_object && type != napi_function)) return value;
     if ((kit = ta_napi_realm_application(env)) == NULL) return NULL;
     return ta_napi_kit(env, kit, &(ta_napi_kit_call){"exported", 1, {value}});
+}
+
+napi_value ta_napi_realm_modules(ta_napi_native *native, napi_value given) {
+    napi_env env = native->host->env;
+    ta_napi_instance *instance = ta_napi_realm_module(env);
+    napi_value shared, kit, application, scope, checked;
+    if (instance == NULL || (application = ta_napi_realm_application(env)) == NULL ||
+        (checked = ta_napi_kit(env, application, &(ta_napi_kit_call){"checked", 1, {given}})) == NULL ||
+        napi_get_reference_value(env, instance->scope, &scope) != napi_ok || (shared = ta_napi_realm_shared(native)) == NULL ||
+        napi_get_element(env, shared, TA_NAPI_REALM_KIT, &kit) != napi_ok)
+        return NULL;
+    return ta_napi_kit(env, kit, &(ta_napi_kit_call){"install", 3, {checked, scope, application}}) != NULL ? checked : NULL;
 }
 
 napi_value ta_napi_realm_shared(ta_napi_native *native) {

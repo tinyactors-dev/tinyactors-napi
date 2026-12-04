@@ -105,9 +105,8 @@ behind the shared tests.
 **Answered (2026-11-19):** neither package keeps declaring sessions. The
 maintainer cut the declaring-chart context (root ROADMAP.md 8.6, items
 16 and 17): both packages run every session as a scope in the shared
-context, a chart-level script's functions are the chart's helpers, a
-top-level `var` is a variable of the session, and a top-level `let`,
-`const` or `class` is the script's `error.execution`.
+context. Since ADR 0022 a script is a function body in both, its
+declarations its run's own.
 
 ### 6. Limits of the wasm package
 
@@ -192,9 +191,10 @@ Each of these was decided without the maintainer, as delegated:
   throwing. `answer()` and `fail()` return `false` for a sender that
   ended. `compileCharts` checks every expression with the engine.
 - **The binding batch's deviations** [l-coord-binding-batch]: the realm
-  copy is made when a value is read, and a script's syntax error is a
-  warning unless `warningsAsErrors` is set (W3C requires
-  `error.execution` at run time).
+  copy is made when a value is read. (A script's syntax error was a
+  compile warning; since ADR 0022 the compile call reports only core's
+  diagnostics, and the error is `error.execution` at run time, as W3C
+  requires.)
 - **`encode` writes an `Address` as tag 32** [l-coord-encode-address],
   as Python does. Inside a chart an address is its text.
 - **Python takes UNDEFINED as absent** in a message's text fields

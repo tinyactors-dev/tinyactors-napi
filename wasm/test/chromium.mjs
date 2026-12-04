@@ -3,7 +3,7 @@
 // in a page of its own, whose import map resolves `@tinyactors/node` to the
 // wasm package and the `node:` built-ins to stubs (wasm/test/serve.mjs),
 // with the cases wasm/test/exclusions.mjs lists for the browser skipped,
-// once on each datamodel (native, quickjs), as the test task runs them in
+// once on each datamodel (node, ecmascript), as the test task runs them in
 // node and bun.
 // Each line a page prints is printed here; a file that fails, or does not
 // finish within its time, fails the run. `node wasm/test/chromium.mjs
@@ -18,7 +18,7 @@ const args = process.argv.slice(2);
 const runExcluded = args.includes('--run-excluded');
 const named = args.filter((arg) => !arg.startsWith('--'));
 const chosen = args.find((arg) => arg.startsWith('--datamodel='))?.slice('--datamodel='.length);
-const datamodels = chosen !== undefined ? [chosen] : ['native', 'quickjs'];
+const datamodels = chosen !== undefined ? [chosen] : ['node', 'ecmascript'];
 const files = named.length > 0 ? named : readdirSync(new URL('../../test/', import.meta.url)).filter((name) => name.endsWith('.test.mjs')).sort();
 const LIMIT = 240_000; // ms a file may take
 

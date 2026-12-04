@@ -25,10 +25,10 @@ export class Store {
     this.journalPath = join(dir, 'journal.jsonl');
   }
 
-  /** Writes `{ seq, datamodel, snapshot }` as the checkpoint: a 4-byte length, the
+  /** Writes `{ seq, snapshot }` as the checkpoint: a 4-byte length, the
    * header as JSON, then the snapshot's bytes. */
-  writeCheckpoint({ seq, datamodel, snapshot }) {
-    const header = Buffer.from(JSON.stringify({ seq, datamodel, bytes: snapshot.length }));
+  writeCheckpoint({ seq, snapshot }) {
+    const header = Buffer.from(JSON.stringify({ seq, bytes: snapshot.length }));
     const length = Buffer.alloc(4);
     length.writeUInt32BE(header.length);
     const temporary = `${this.checkpointPath}.tmp`;
@@ -44,7 +44,7 @@ export class Store {
     renameSync(temporary, this.checkpointPath);
   }
 
-  /** The last checkpoint, `{ seq, datamodel, snapshot }`, or undefined. */
+  /** The last checkpoint, `{ seq, snapshot }`, or undefined. */
   readCheckpoint() {
     if (!existsSync(this.checkpointPath)) return undefined;
     const file = readFileSync(this.checkpointPath);

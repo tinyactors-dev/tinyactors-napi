@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A workspace. It is the collection actor of its rooms: it decides
+     which rooms exist, and it alone spawns them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="workspace" initial="ready">
+  <script>
+    // Why a new room is refused, or null. A name starts with a letter or digit.
+    function refusal(rooms, name) {
+      if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) return 'invalid name';
+      if (rooms.includes(name)) return 'exists';
+      return null;
+    }
+  </script>
+  <datamodel>
+    <data id="rooms" expr="[]"/>          <!-- the names of the rooms, spawned or being spawned -->
+    <data id="creating" expr="({})"/>     <!-- spawn sendid -> { name, by } -->
+    <data id="sendid"/>
+  </datamodel>
+  <state id="ready">
+    <!-- The name joins rooms when the spawn is sent: a second room.create
+         for it may come before the Spawner answers, and it is refused. -->
+    <transition event="room.create" cond="refusal(rooms, _event.data.name) === null">
+      <send type="spawn" event="spawn" idlocation="sendid">
+        <param name="chart" expr="'room'"/>
+        <param name="name" expr="'room.' + _event.data.name"/>
+        <param name="params" expr="({ name: _event.data.name })"/>
+      </send>
+      <assign location="rooms" expr="rooms.concat([_event.data.name])"/>
+      <assign location="creating[sendid]" expr="({ name: _event.data.name, by: _event.origin })"/>
+    </transition>
+    <transition event="room.create">
+      <send targetexpr="_event.origin" event="room.refused">
+        <param name="name" expr="_event.data.name"/>
+        <param name="reason" expr="refusal(rooms, _event.data.name)"/>
+      </send>
+    </transition>
+
+    <!-- the Spawner answers by the sendid of the spawn -->
+    <transition event="spawned" cond="_event.sendid in creating">
+      <send targetexpr="creating[_event.sendid].by" event="room.created">
+        <param name="name" expr="creating[_event.sendid].name"/>
+      </send>
+      <script>delete creating[_event.sendid];</script>
+    </transition>
+
+    <transition event="rooms.list">
+      <send targetexpr="_event.origin" event="rooms">
+        <param name="rooms" expr="rooms"/>
+      </send>
+    </transition>
+  </state>
+</scxml>

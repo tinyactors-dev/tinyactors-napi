@@ -1,11 +1,11 @@
-// The native "ecmascript" datamodel through the package's API, runtime-
-// neutral, for a page and a Worker (browser.mjs): a chart with data only
-// and one whose chart-level script declares a var and a helper, their logs, where the charts ran, and,
+// The "node" datamodel through the package's API, runtime-neutral, for a
+// page and a Worker (browser.mjs): a chart with data only and one whose
+// scripts declare (each run's own), their logs, where the charts ran, and,
 // on a page, the host's realm (a hidden iframe) made at its first chart
 // and removed at close().
 import { Host, compileCharts } from '../index.mjs';
 
-const SHARED = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="shared" initial="a">
+const SHARED = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="node" name="shared" initial="a">
   <datamodel><data id="count" expr="0"/><data id="doc"><item n="1">x</item></data></datamodel>
   <state id="a">
     <transition event="inc"><assign location="count" expr="count + 1"/><log label="count" expr="count + ':' + doc.documentElement.getAttribute('n')"/></transition>
@@ -13,11 +13,11 @@ const SHARED = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" dat
   </state>
 </scxml>`;
 
-const HELPERS = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="helpers" initial="a">
-  <datamodel><data id="n" expr="5"/></datamodel>
-  <script>var total = n; function twice(t) { return t * 2; }</script>
+const HELPERS = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="node" name="helpers" initial="a">
+  <datamodel><data id="total" expr="5"/></datamodel>
+  <script>var scratch = 1; function twice(t) { return t * 2; }</script>
   <state id="a">
-    <transition event="go"><script>total = total + 1;</script><log label="t" expr="twice(total) + ':' + total + ':' + typeof twice"/></transition>
+    <transition event="go"><script>function twice(t) { return t * 2; } total = twice(total) - 4;</script><log label="t" expr="total + ':' + typeof twice + ':' + typeof scratch"/></transition>
   </state>
 </scxml>`;
 
@@ -26,7 +26,7 @@ const frames = () => (typeof document === 'undefined' ? null : document.querySel
 export async function nativeScenario() {
   const logs = [];
   const before = frames();
-  const host = new Host([], { system: 'web', log: (entry) => logs.push(`${entry.label}=${entry.text}`) });
+  const host = new Host([], { system: 'web', datamodels: { node: {} }, log: (entry) => logs.push(`${entry.label}=${entry.text}`) });
   const compiled = compileCharts([{ name: 'shared', text: SHARED }, { name: 'helpers', text: HELPERS }]);
   host.addImage(compiled.image);
   compiled.close();
@@ -51,7 +51,7 @@ export async function droppedHost(gc) {
   const before = frames();
   let during;
   await (async () => {
-    const host = new Host([], { system: 'web' });
+    const host = new Host([], { system: 'web', datamodels: { node: {} } });
     const compiled = compileCharts([{ name: 'shared', text: SHARED }]);
     host.addImage(compiled.image);
     compiled.close();
@@ -66,27 +66,41 @@ export async function droppedHost(gc) {
   return [before, during, frames()];
 }
 
-// What a page under a policy gets: the native datamodel's refusal at the
-// host's creation, a compile call that skips its syntax check, and a
-// quickjs host that runs, its chart's text evaluated by quickjs.
+// What a page under a policy gets: the node datamodel's refusal at the
+// host's creation, and a quickjs host that runs, its chart's text
+// evaluated by quickjs.
 export async function underPolicy() {
   const out = {};
+  // a runtime chart ("browser"; "node" the same datamodel) compiles its
+  // text with the page's engine: refused at its attach, naming why
+  const runtime = compileCharts([{ name: 'b', text: '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="browser" name="b" initial="s"><state id="s"/></scxml>' }]);
   try {
-    new Host([], { system: 'web' }); // eslint-disable-line no-new
-    out.host = 'made';
-  } catch (error) {
-    out.host = [error.status, error.message];
+    const host = new Host([], { system: 'web', datamodels: { browser: {} } });
+    try {
+      host.addImage(runtime.image);
+      out.host = 'attached';
+    } catch (error) {
+      out.host = [error.status, error.message];
+    } finally {
+      host.close();
+    }
+  } finally {
+    runtime.close();
   }
-  const compiled = compileCharts([{ name: 'typo', text: SHARED.replace('count + 1', 'count + )') }]);
-  out.syntaxChecked = compiled.diagnostics.some((d) => /SyntaxError/.test(d.message));
-  compiled.close();
-  // quickjs evaluates no chart text with the page's engine: it runs here
+  // a portable chart ("ecmascript") runs on QuickJS, inside the module,
+  // its modules from the image: nothing evaluated by the page, nothing
+  // fetched
+  const modules = {
+    'lib/pricing.mjs': "import { rate } from './tax.mjs';\nexport function due(net) { return net * (1 + rate); }\n",
+    'lib/tax.mjs': 'export const rate = 0.25;\n',
+  };
   const lines = [];
   try {
-    const host = new Host([], { system: 'web', datamodel: 'quickjs', log: (entry) => lines.push(entry.text) });
-    const sandboxed = compileCharts([{ name: 'q', text: '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="q" initial="s"><datamodel><data id="n" expr="[1, 2, 3].map((x) => x * 2)"/></datamodel><state id="s"><onentry><log expr="JSON.stringify(n)"/></onentry></state></scxml>' }]);
-    host.addImage(sandboxed.image);
-    sandboxed.close();
+    const host = new Host([], { system: 'web', datamodels: { browser: {}, ecmascript: {} }, log: (entry) => lines.push(entry.text) });
+    const portable = compileCharts([{ name: 'q.scxml', text: '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="q" initial="s"><script src="lib/pricing.mjs"/><script src="lib/tax.mjs"/><datamodel><data id="n" expr="[1, 2, 3].map((x) => x * 2)"/></datamodel><state id="s"><onentry><log expr="JSON.stringify(n)"/><log expr="pricing.due(100)"/></onentry></state></scxml>' }],
+      { resolver: (base, source) => modules[new URL(source, `https://charts.invalid/${base}`).pathname.slice(1)] });
+    host.addImage(portable.image);
+    portable.close();
     host.spawn(host.chart('q'));
     await host.idle();
     host.close();

@@ -27,12 +27,12 @@ function exits(body, what) {
 }
 
 test('a process with only an open host exits', () => {
-  exits(`globalThis.host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native' });`, 'a host never turned');
+  exits(`globalThis.host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} } });`, 'a host never turned');
 });
 
 test('a process exits after an idle turn, the host still open', () => {
   const output = exits(`
-    globalThis.host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native' });
+    globalThis.host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} } });
     await host.idle();
     console.log('idle', host.closed, host.nextDeadline);`, 'a host idle');
   if (!output.includes('idle false undefined')) throw new Error(`the child said: ${output}`);
@@ -41,14 +41,14 @@ test('a process exits after an idle turn, the host still open', () => {
 test('a process exits with a simulated clock moved', () => {
   exits(`
     const clock = new m.SimulatedClock();
-    globalThis.host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native', clock });
+    globalThis.host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} }, clock });
     clock.increment(3600 * 1000);
     await host.idle();`, 'a host on a simulated clock');
 });
 
 test('a process exits when a waiting idle() is rejected by close()', () => {
   const output = exits(`
-    const host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native' });
+    const host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} } });
     const waiting = host.idle();
     host.close();
     await waiting.catch((error) => console.log('rejected', error.status));`, 'a host closed while idle() waits');
@@ -59,13 +59,13 @@ test('a process exits when a waiting idle() is rejected by close()', () => {
 // it prints how long the process lived.
 function delayed(ms, after) {
   return `
-    const chart = '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="later" initial="s">'
+    const chart = '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="' + (process.env.TA_NAPI_DATAMODEL ?? 'node') + '" name="later" initial="s">'
       + '<state id="s"><onentry><send event="later" delay="${ms}ms"/></onentry><transition event="later" target="done"/></state>'
       + '<final id="done"/></scxml>';
     const started = Date.now();
     process.on('exit', () => console.log('lived', Date.now() - started));
     const compiled = m.compileCharts([{ name: 'later.scxml', text: chart }]);
-    globalThis.host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native' });
+    globalThis.host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} } });
     host.addImage(compiled.image);
     compiled.close();
     host.spawn(host.chart('later'), { name: 'later' });

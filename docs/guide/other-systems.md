@@ -60,9 +60,12 @@ const image = (name, text) => {
 
 // The wire: bytes in a queue, delivered on a later turn of the event loop.
 const hosts = {};
+let inFlight = 0;
 const wire = (message) => {
   const bytes = encode(message);
+  inFlight++;
   setTimeout(() => {
+    inFlight--;
     const received = decode(bytes);
     hosts[received.target.system].send(received);
   });
@@ -75,8 +78,12 @@ hosts.bank = new Host(image('teller.scxml', bankChart), { system: 'bank', log, t
 
 hosts.bank.spawn('teller', { name: 'teller' });
 hosts.shop.spawn('checkout');
-await new Promise((resolve) => setTimeout(resolve, 50));
-await Promise.all([hosts.shop.idle(), hosts.bank.idle()]);
+// done when both hosts are idle and nothing is on the wire
+for (;;) {
+  await Promise.all([hosts.shop.idle(), hosts.bank.idle()]);
+  if (inFlight === 0) break;
+  await new Promise((resolve) => setTimeout(resolve));
+}
 hosts.shop.close();
 hosts.bank.close();
 ```

@@ -120,8 +120,8 @@ const CHARTS = [
     </state>
     <state id="s2"/>`) },
   { name: 'plain.scxml', text: scxml('plain', '<state id="s"/>') },
-  // a syntax error in an expression is a warning: a compile result with a diagnostic
-  { name: 'warn.scxml', text: scxml('warn', '<state id="s"><transition event="e" cond="1 +" target="s"/></state>') },
+  // an attribute SCXML does not define is a warning: a compile result with a diagnostic
+  { name: 'warn.scxml', text: scxml('warn', '<state id="s" colour="red"/>') },
 ];
 
 const shapes = { exports: {}, objects: {}, refusals: {} };
@@ -216,8 +216,9 @@ const refusals = shapes.refusals;
 refusals['new Host without a config'] = refusal(() => new Host());
 refusals['new Host with an unknown option'] = refusal(() => new Host([], { system: 't', nonsense: 1 }));
 refusals['new Host with a bad config'] = refusal(() => new Host([], { system: 't', config: { system: { maxActors: -1 } } }));
-refusals['new Host with datamodel quickjs'] = refusal(() => new Host([], { system: 't', datamodel: 'quickjs' }).close());
-refusals['new Host with an unknown datamodel'] = refusal(() => new Host([], { system: 't', datamodel: 'lua' }));
+refusals['new Host with the removed datamodel option'] = refusal(() => new Host([], { system: 't', datamodel: 'node' }));
+refusals['new Host with an unknown datamodel'] = refusal(() => new Host([], { system: 't', datamodels: { lua: {} } }));
+refusals['new Host with no datamodel'] = refusal(() => new Host([], { system: 't', datamodels: {} }));
 refusals['host.chart of an unknown chart'] = refusal(() => host.chart('nothing'));
 refusals['host.actor of a name nobody has'] = refusal(() => host.actor('nobody'));
 refusals['new Host with a config holding systemID'] = refusal(() => new Host([], { system: 't', config: { systemID: 't' } }));

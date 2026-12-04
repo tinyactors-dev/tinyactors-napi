@@ -205,10 +205,16 @@ next deadline 7000
 ## When a migration ends
 
 A migration ends when every actor it looks at has moved, or at its
-`timeout`. An actor that is running an invocation (an invoked chart or
-a service) moves once the invocation ends: a migration with a `timeout`
-waits for that until the timeout, and one without fails the actor at
-once with `'TA_ERROR_STATE'`, since an invocation may never end. A
+`timeout`. An actor that is running a service moves at once, and the
+service goes on: its `Invocation` keeps answering, and what it sends
+reaches the new version, as long as the new version's state has the same
+`<invoke>` (the same `id` and `type`; one without an `id` when it is the
+state's only one). A service the new version drops is stopped (its
+`stop()`), as leaving its state would stop it. An actor that is running
+an invoked chart moves once that chart ends: a migration with a
+`timeout` waits for that until the timeout, and one without fails the
+actor at once with `'TA_ERROR_STATE'`, since an invocation may never
+end. A
 hibernated actor moves once it is woken: with `wake: true` the migration
 asks the host for it, and the host loads it from its
 [store](hibernation.md), and asks again if it finds the actor hibernated
@@ -222,14 +228,14 @@ reaches `migrationDone`.
 An actor that cannot be written out stays on its version and is in
 the result's `failed`, with its session and the reason,
 `'TA_ERROR_UNSUPPORTED'` for a state that cannot be written out (`host.hibernate`
-of the actor names the variable). On the native datamodel that is one whose variables hold a value
+of the actor names the variable). On the `"node"` datamodel that is one whose variables hold a value
 outside the value table (a function, a `Map`, a `Date`, ...), the same
 actors [hibernation](hibernation.md) refuses.
 
-On the native datamodel the upgrade event's data holds exactly the old
-version's variables. The actor gets the new version's helpers, and the
-new version's `var`s are declared and `undefined` (a migration runs no
-script); the old names the new version does not declare are gone.
+On the `"node"` datamodel the upgrade event's data holds exactly the old
+version's `<data>`. A migration runs no script; the new version's added
+`<data>` are initialized, and the old names the new version does not
+declare are gone.
 
 ## Most actors hibernated
 
@@ -293,21 +299,23 @@ host.close();
 pattern at scale: two million actors, `resident: 1000`, the rest in a
 store over SQLite.
 
-One run of it (2026-10-16, x86_64 Linux 6.18, Intel Xeon @ 2.10GHz, 4
-CPUs, 16 GiB; node 22.23.3, bun 1.4.1; the tool then woke the
-migration's actors in batches of its own, which `resident` does now):
-two million actors of version 1
-of a counter, at most 1000 resident, 200,000 events before the migration
-and 200,000 more during it, every actor moved to version 2 with `wake:
-true` (2,218,265 wakes from the store in each run). The migration ended
-with every actor migrated, none failed and none left; all 25,000 sampled
-actors had their count and version 2; version 1's segment was retired;
-and after every eviction at most 1000 actors were resident (plus two
-batches while the migration moved them).
+One run of it, alone on the machine (2026-11-20; Intel Xeon @ 2.10GHz,
+4 CPUs, 16 GiB, Linux; node 22.23.5, bun 1.4.1): two million actors of
+version 1 of a counter, at most 1000 resident, 200,000 events before the
+migration and 200,000 more during it, every actor moved to version 2
+with `wake: true` (3,688,635 loads from the store in each run). The
+migration ended with every actor migrated, none failed and none left;
+all 25,000 sampled actors had their count and version 2; version 1's
+segment was retired; and after every eviction at most 1000 actors were
+resident.
+
+In the table, `native` is the `"node"` datamodel (its name when this was measured) and `quickjs` the `"ecmascript"` one.
 
 | runtime, datamodel | populate (2,000,000 and 200,000 events) | migrate (2,000,000 moved, 200,000 events) | peak resident | core's region, both versions / after | SQLite file |
 |---|---|---|---|---|---|
-| node, native | 54.5 s | 154.2 s (12,970 a second) | 656 MB (328 B per actor) | 231 MB / 115 MB (58 B per actor) | 576 MB |
-| node, quickjs | 42.0 s | 108.7 s (18,390 a second) | 657 MB (329 B per actor) | 231 MB / 115 MB (58 B per actor) | 756 MB |
-| bun, native | 50.5 s | 131.2 s (15,240 a second) | 680 MB (340 B per actor) | 231 MB / 115 MB (58 B per actor) | 576 MB |
-| bun, quickjs | 41.0 s | 109.5 s (18,270 a second) | 605 MB (303 B per actor) | 231 MB / 115 MB (58 B per actor) | 756 MB |
+| node, native | 58.4 s | 217.8 s (9,180 a second) | 756 MB (378 B per actor) | 329 MB / 164 MB (82 B per actor) | 590 MB |
+| node, quickjs | 52.0 s | 181.8 s (11,000 a second) | 935 MB (467 B per actor) | 329 MB / 164 MB (82 B per actor) | 777 MB |
+| bun, native | 52.4 s | 195.4 s (10,240 a second) | 967 MB (483 B per actor) | 329 MB / 164 MB (82 B per actor) | 590 MB |
+| bun, quickjs | 49.4 s | 173.3 s (11,540 a second) | 925 MB (462 B per actor) | 329 MB / 164 MB (82 B per actor) | 777 MB |
+
+The root `AGENTS.md` ("Published numbers") says when to run it again.

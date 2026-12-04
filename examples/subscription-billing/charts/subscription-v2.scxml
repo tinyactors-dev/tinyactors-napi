@@ -46,8 +46,7 @@
     <transition event="error.platform.upgrade">
       <assign location="upgradedFrom" expr="1"/>
       <assign location="dunningAttempts" expr="_event.data.failures ?? 0"/>
-      <!-- the native datamodel never gets here with a Date (it cannot write
-           one out, so the migration fails); quickjs hands it over as text -->
+      <!-- release 1's Date comes over as text -->
       <assign location="couponAppliedMs"
               expr="_event.data.couponAppliedAt == null ? null : new Date(_event.data.couponAppliedAt).getTime()"/>
       <if cond="In('pastDue')">

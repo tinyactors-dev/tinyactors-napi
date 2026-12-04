@@ -3,7 +3,7 @@
 // (docs/plan.xml, p2-snapshot and p2-services; translated from
 // tinyactors-cpython/tools/snapshot.py).
 //
-//     node tools/snapshot.mjs [--actors N] [--resident R] [--events E] [--datamodel native|quickjs]
+//     node tools/snapshot.mjs [--actors N] [--resident R] [--events E] [--datamodel node|ecmascript]
 //                             [--sample S] [--seed K]
 //
 // The application's side of snapshots (README, "Snapshots"), as a program
@@ -52,7 +52,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileCharts, Host, SimulatedClock } from '@tinyactors/node';
-import { BATCH, engine, random, Store } from './store.mjs';
+import { BATCH, datamodelOption, engine, on, random, Store } from './store.mjs';
 
 // tinyactors-cpython/tools/charts/order-v1.ecmascript.scxml and -v2.
 const PAYING = `
@@ -103,13 +103,13 @@ const ORDER = (version) => `<scxml xmlns="http://www.w3.org/2005/07/scxml" versi
 `;
 
 function options(argv) {
-  const given = { actors: 2_000_000, resident: 1000, events: 200_000, sample: 25_000, datamodel: 'native', seed: 1 };
+  const given = { actors: 2_000_000, resident: 1000, events: 200_000, sample: 25_000, datamodel: 'node', seed: 1 };
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
     if (!(name in given) || i + 1 >= argv.length) throw new Error(`unknown option ${argv[i]}`);
     given[name] = name === 'datamodel' ? argv[i + 1] : Number(argv[i + 1]);
   }
-  if (!['native', 'quickjs'].includes(given.datamodel)) throw new Error('--datamodel is native or quickjs');
+  datamodelOption(given.datamodel);
   return given;
 }
 
@@ -245,7 +245,7 @@ async function main() {
   const live = new Population('live', liveStore, o, failures);
   const real = new Payments(false);
   const liveClock = new SimulatedClock();
-  const v1 = compileCharts([{ name: 'order.scxml', text: ORDER(1) }]);
+  const v1 = compileCharts([{ name: 'order.scxml', text: on(o.datamodel, ORDER(1)) }]);
   const host = new Host(v1, {
     system: 'orders', config, ...engine(o.datamodel), log: live.log, clock: liveClock, services: { [PAYMENT]: real.start },
     store: liveStore, resident: o.resident,
@@ -331,7 +331,7 @@ async function main() {
 
   // 4. rehearse the deploy: version 2, migrate everyone with events meanwhile, the clock past the sends
   started = performance.now();
-  add(rehearsal, ORDER(2));
+  add(rehearsal, on(o.datamodel, ORDER(2)));
   copy.migrating = true;
   const migration = rehearsal.migrate({ wake: true });
   const gets = copyStore.gets;

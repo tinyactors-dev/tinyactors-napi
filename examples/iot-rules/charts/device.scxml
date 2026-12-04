@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- One device of the fleet: the platform's own chart, trusted, on the
-     native datamodel.
+<!-- One device of the fleet: the platform's own chart, trusted, a
+     portable chart: its logic is its own, so it runs on QuickJS.
 
      The device's sensors report samples (the application sends `sample`
      events with { metric, value }). The chart is the device's edge logic:

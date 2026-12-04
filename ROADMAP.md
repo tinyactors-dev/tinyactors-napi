@@ -66,7 +66,7 @@ the set `mise run test` runs so far, and grows with the work.
 Progress (2026-10-17): phases p0 and p1 are done, and p2 but its last
 step: telemetry, hibernation, migration, snapshots, invoked services
 and the scaling gate are built, and `mise run test` holds the whole
-suite (`MILESTONE` M5, `GATE` protocol, scenarios and w3c): W3C 191 of
+suite (`MILESTONE` M5, since ADR 0022 M6, `GATE` protocol, scenarios and w3c): W3C 191 of
 191 and all 8 scenarios on node and bun, on the native datamodel and
 on quickjs (p2-w3c). The packages are built (p2-pack): `mise run pack`
 makes one zig-built addon per platform package, checked by its symbols,
@@ -249,6 +249,27 @@ it into the root ROADMAP.md's "Requests to core" and answers there.
   draw from `crypto.getRandomValues`), is in every blob's header and kept
   by a snapshot; `ta_host_wake` refuses another identity with
   `TA_ERROR_INVALID`.
+
+- **A snapshot reader in core's library** (2026-11-26, `mcp/`). The MCP
+  server (`@tinyactors/mcp`) answers its snapshot tools from a snapshot's
+  bytes: the actors, their states, mailboxes and delayed sends, the
+  charts and the trace history. Nothing in core's library reads a pack.
+  `tinyactors snapshot` reads one in the CLI's own code, and the website
+  Inspector reads one in JavaScript (`website/examples/inspector/decode.mjs`),
+  so `mcp/lib/snapshot.mjs` is a copy of the Inspector's decoder, held
+  equal to it by `mcp/test/mcp.test.mjs`. A copy restored from the snapshot
+  cannot answer instead: its queued events run after the first await, so
+  what it shows is no longer the moment of the snapshot. Asked: the CLI's
+  reader moved into core's library, with a call that gives a pack's
+  actors and segments as values (for the addon to expose), so that the
+  CLI, the bindings and the MCP server read a snapshot one way. The
+  package keeps its copy until then.
+  **Answered 2026-11-26 (docs/adr/0020):** core reads a pack without a
+  host (`ta_host_snapshot_region`, `ta_system_read`, the system's and the
+  image's readers, `ta_system_trace_kept`, `ta_host_trace_history`); the CLI
+  reads through them, the addon exposes them as `readSnapshot`, and the
+  MCP server's copy is gone. The wasm package has `readSnapshot` too
+  (2026-11-27).
 
 The first addon's two requests were answered on 2026-10-12
 (the runner skips envelope-level vectors for a binding, `34c09cfa`; the

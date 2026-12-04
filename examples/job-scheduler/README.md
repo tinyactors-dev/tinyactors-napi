@@ -34,7 +34,7 @@ attempt or time out within a grace period, then closes the host and exits.
 | [`charts/job.scxml`](charts/job.scxml) | the job: its schedule, attempts, timeouts, retries, deadline, cancel, reschedule and drain |
 | [`scheduler.mjs`](scheduler.mjs) | the application: the host, the I/O processors that run workers and tell the time, the record of what happened, the shutdown |
 | [`main.mjs`](main.mjs) | a batch that exits by itself, a server that runs until a signal (`--serve`), and the drift comparison (`--drift`) |
-| [`test.mjs`](test.mjs) | the chart's rules on a `SimulatedClock` on both datamodels; cadence and `idle()` on the real clock; liveness and shutdown in child processes |
+| [`test.mjs`](test.mjs) | the chart's rules on a `SimulatedClock`; cadence and `idle()` on the real clock; liveness and shutdown in child processes |
 
 ## The tinyactors features it uses, and why
 
@@ -69,8 +69,10 @@ attempt or time out within a grace period, then closes the host and exits.
 - **A `SimulatedClock`** in the test: retries, timeouts, deadlines and
   skipped ticks over seconds of schedule take a few milliseconds, stepping
   from deadline to deadline.
-- **Both datamodels**: the chart's rules run on the native datamodel and on
-  quickjs.
+- **A portable chart** (`datamodel="ecmascript"`, QuickJS): the job has
+  no script, its logic is its states, timers and guards, and its values
+  are plain data, so it runs sandboxed on the host's default datamodel.
+  The workers, the application's code, run behind the I/O processors.
 
 ## Liveness
 

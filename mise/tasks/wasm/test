@@ -11,7 +11,7 @@
 # to its direct layer): the condition goes in NODE_OPTIONS and BUN_OPTIONS,
 # so a test's child process (a liveness case, a documentation example)
 # runs the same package, and TA_NAPI_PACKAGE tells the harness which
-# exclusions apply. Each file runs on both datamodels, native and quickjs
+# exclusions apply. Each file runs on both datamodels, node and ecmascript
 # (TA_NAPI_DATAMODEL), as against the addon.
 
 require_relative '../../wasm'
@@ -50,13 +50,13 @@ NodeAPI.run(NodeAPI.pinned('node'), WebModule::ROOT.join('test/documentation.mjs
 # The conformance suite against the same adapter, conform.mjs, on the wasm
 # package: under node and bun by the export condition, in Chromium through
 # wasm/test/conform.mjs, which runs it in a page. The set is the addon's
-# gate (NodeAPI::MILESTONE): on quickjs all of it, and on the native
-# datamodel its scenarios and W3C suite, since the protocol suite's setups
-# make every host with datamodel "quickjs" whatever the run's datamodel
-# (tinyactors-test/lib/runner.rb, `setup`; docs/log.xml,
-# l-p5-datamodel-protocol-quickjs), so a native pass would run the same
-# protocol cases again.
-runs = { 'native' => %w[scenarios w3c], 'quickjs' => %w[protocol scenarios w3c] }
+# gate (NodeAPI::MILESTONE): on quickjs all of it, and on the runtime
+# datamodel (the driver's "node") its scenarios, since the protocol suite's
+# setups make every host with datamodel "quickjs" whatever the run's
+# datamodel (tinyactors-test/lib/runner.rb, `setup`; docs/log.xml,
+# l-p5-datamodel-protocol-quickjs), so a "node" pass would run the same
+# protocol cases again, and the W3C suite runs on quickjs only.
+runs = { 'node' => %w[scenarios], 'quickjs' => %w[protocol scenarios w3c] }
 adapters = [
   ['node', [NodeAPI.pinned('node'), condition, 'conform.mjs']],
   ['bun', [NodeAPI.pinned('bun'), condition, 'conform.mjs']],

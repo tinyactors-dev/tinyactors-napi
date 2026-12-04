@@ -32,12 +32,12 @@ export function random(seed) {
 }
 
 /** Runs the evening; answers what happened and what is wrong. */
-export async function run({ workspaces = 5, users = 200, rooms = 10, posts = 2000, resident = 150, roomsPerUser = 3, seed = 1, out, datamodel } = {}) {
+export async function run({ workspaces = 5, users = 200, rooms = 10, posts = 2000, resident = 150, roomsPerUser = 3, seed = 1, out } = {}) {
   const next = random(seed);
   const pick = (list) => list[Math.floor(next() * list.length)];
   const dir = out ?? mkdtempSync(join(tmpdir(), 'chat-rooms-'));
   const store = new FileStore(dir);
-  const chat = new Chat({ store, resident, datamodel });
+  const chat = new Chat({ store, resident });
   const wrong = [];
   const started = performance.now();
   let highest = 0;

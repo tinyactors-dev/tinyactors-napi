@@ -69,7 +69,7 @@ module NodeAPI
     LIBC = %w[abort acos acosh asin asinh atan atan2 atanh bcmp calloc cbrt ceil clock_gettime cos cosh exp expm1
               fclose floor fmod fopen fprintf fputc fread free frexp fseek ftell fwrite gettimeofday hypot
               localtime_r log log10 log1p log2 malloc malloc_usable_size memchr memcmp memcpy memmove memset pow
-              printf qsort realloc round scalbn sin sinh snprintf sscanf strchr strcmp strlen strncmp strrchr
+              printf qsort realloc round scalbn sin sinh snprintf sscanf strchr strcmp strcspn strlen strncmp strrchr strspn
               strstr strtod tan tanh trunc vsnprintf].freeze
     DARWIN = %w[bzero __bzero __memcpy_chk __memmove_chk malloc_size dyld_stub_binder].freeze
     # Node-API's functions, which the runtime provides.
@@ -182,7 +182,7 @@ module NodeAPI
       FileUtils.mkdir_p(dir)
       files.each do |file|
         FileUtils.mkdir_p(dir.join(file).dirname)
-        FileUtils.cp_r(file == 'LICENSE' ? LICENSE : ROOT.join(file), dir.join(file))
+        FileUtils.cp_r({ 'LICENSE' => LICENSE, 'mcp-tools.json' => MCP_CATALOG }.fetch(file) { ROOT.join(file) }, dir.join(file))
       end
       write_version!(dir.join('lib/version.mjs'), version)
       staged = manifest.merge(
@@ -433,7 +433,7 @@ module NodeAPI
     def smoke_in_containers!(tarballs)
       main = tarballs.fetch(NAME)
       tarballs.each do |name, tarball|
-        next if name == NAME
+        next if [NAME, WASM].include?(name) # the wasm package has smoke tests of its own (smoke_wasm!)
 
         platform = Toolchain::Target.release(name).container_platform or next
         CONTAINERS.each do |label, (image, engine)|

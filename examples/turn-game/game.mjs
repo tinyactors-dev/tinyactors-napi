@@ -78,17 +78,15 @@ export class GameServer {
    * @param {import('./store.mjs').Store} options.store where checkpoints and the journal go
    * @param {(message: object) => void} [options.publish] the spectator feed
    * @param {SimulatedClock} [options.clock] the host's clock; the runtime's without one
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {'replay' | 'lose'} [options.recovery] what a recovery does with
    *   the inputs journaled after the last checkpoint
    * @param {{ turnMs?: number, maxTimeouts?: number, window?: number }} [options.rules]
    * @param {boolean} [options.checkpointOnResult] checkpoint at the end of every match
    */
-  constructor({ store, publish = () => {}, clock, datamodel = 'native', recovery = 'replay', rules = {}, checkpointOnResult = true }) {
+  constructor({ store, publish = () => {}, clock, recovery = 'replay', rules = {}, checkpointOnResult = true }) {
     this.store = store;
     this.publish = publish;
     this.clock = clock;
-    this.datamodel = datamodel;
     this.recovery = recovery;
     this.rules = rules;
     this.checkpointOnResult = checkpointOnResult;
@@ -123,7 +121,6 @@ export class GameServer {
     return {
       system: SYSTEM,
       clock,
-      datamodel: this.datamodel,
       ioProcessors: {
         'urn:game:spectators': { receive: (send) => this.#spectate(send.host, send) },
         'urn:game:control': { receive: (send) => this.#control(send.host, send) },
@@ -262,7 +259,7 @@ export class GameServer {
   async #checkpoint(host) {
     const { snapshot, at } = await this.#snapshot(host);
     if (host !== this.host || this.crashed) return 0;
-    this.store.writeCheckpoint({ seq: this.seq, datamodel: this.datamodel, snapshot });
+    this.store.writeCheckpoint({ seq: this.seq, snapshot });
     this.store.truncateJournal();
     this.base = at;
     this.stats.checkpoints++;
@@ -300,7 +297,6 @@ export class GameServer {
    * the lobby asks each running match to publish its current frame again,
    * and the result is the new checkpoint. */
   async #recover(saved) {
-    if (saved.datamodel !== this.datamodel) throw new Error(`the checkpoint is of the ${saved.datamodel} datamodel`);
     this.seq = saved.seq;
     let snapshot = saved.snapshot;
     const entries = this.store.journal(saved.seq);

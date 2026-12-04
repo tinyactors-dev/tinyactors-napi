@@ -54,7 +54,7 @@ async def main():
 
     with tinyactors.compile_charts([("pong.scxml", chart)]) as compiled:
         image = compiled.image         # bytes: the host copies them
-    async with tinyactors.Host(image, system=SYSTEM, log=log, transport=transport) as host:
+    async with tinyactors.Host(image, system=SYSTEM, datamodels={"python": {}}, log=log, transport=transport) as host:
         host.spawn("pong", name="pong")
 
         def receive(writer, notification):

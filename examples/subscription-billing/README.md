@@ -37,18 +37,17 @@ What makes the migration interesting:
   `dunningAttempts`. A subscription that was past due lands in
   `pastDue.grace`, entered without its `onentry` (a migration runs none),
   so the upgrade transition starts the grace timer itself.
-- **Actors that cannot move.** On the native datamodel a `Date` cannot be
-  written out, so a release 1 subscription holding a coupon's stamp can be
-  neither hibernated nor migrated: it stays on release 1, counted as
-  failed, and keeps billing there. Its last discounted renewal clears the
-  stamp, and a later migration moves it. QuickJS writes a `Date` out, so
-  there it moves at once. Once release 2 is deployed, the application
-  holds a new coupon for a subscription still on release 1 and sends it
-  when the migration moves it, so no new stamp keeps it back.
-- **A payment in flight.** An actor running an invocation moves only when
-  it ends. A bank that answers in three days holds its subscription past
-  the migration's timeout: the result lists it as pending, and a second
-  migration moves it once the charge has answered.
+- **A value that changes type.** Release 1 stamps a coupon with a
+  `Date`, release 2 with a number. QuickJS writes a `Date` out, so a
+  subscription holding one moves at once, and release 2's upgrade
+  transition turns the stamp into milliseconds. Once release 2 is
+  deployed, the application holds a new coupon for a subscription still
+  on release 1 and sends it when the migration moves it, so release 2
+  stamps it.
+- **A payment in flight.** An actor running a service moves at once, its
+  invocation with it, when release 2's state has the same `<invoke>` (the
+  same `id` and `type`): a bank that answers in three days answers
+  release 2, which handles the invoice.
 - **Hibernated actors.** With `wake: true` the migration asks the host
   for each; the host, given a `store` and a `resident` bound, loads them
   as room allows and hibernates the surplus after each turn, so the
@@ -79,13 +78,12 @@ day 45 of four months of business:
    business go on for ten minutes of the host's clock, while the host
    loads the hibernated actors the migration asked for as its resident
    bound allows. The timeout keeps an actor that cannot be reached (a
-   payment in flight) from holding the migration open.
+   hibernated one nothing loads) from holding the migration open.
 4. **Find who is left** on release 1. `migrationDone` counts the actors
    that failed but does not name them, so `leftBehind` asks the host about
    every live actor (`actorList`, then `actorGet` for its segment).
-5. **Come back for them** with a migration per session (`retry`): their
-   payments have answered by then, and their coupons have run out. Repeat
-   until nothing is left.
+5. **Come back for them** with a migration per session (`retry`), once
+   what held them back is gone. Repeat until nothing is left.
 6. **Check that release 1 is gone:** `hostStats` counts the retired
    segments, and release 1's retires once no actor runs on it.
 
@@ -103,7 +101,7 @@ name with `host.chart` first.
 | [`rollout.mjs`](rollout.mjs) | the operator's procedure: deploy, canary, each chart, who is left, the second pass |
 | [`world.mjs`](world.mjs) | a payment gateway whose answers take time on the simulated clock, and the blob store |
 | [`main.mjs`](main.mjs) | four months of business with the rollout on day 45, checked at the end |
-| [`test.mjs`](test.mjs) | each case on a `SimulatedClock` on both datamodels, and a small `main.mjs` |
+| [`test.mjs`](test.mjs) | each case on a `SimulatedClock`, and a small `main.mjs` |
 
 ## The tinyactors features it uses, and why
 
@@ -123,7 +121,8 @@ name with `host.chart` first.
   hibernation and migration.
 - **Invoked services** (`urn:billing:payments`): one invocation per
   charge, answered with `done` or `sendBack` from the gateway's promise;
-  an invocation in flight holds its actor's migration.
+  an invocation in flight moves with its actor to release 2, which
+  keeps its `<invoke>`.
 - **Hibernation** (the host's `store` and `resident` options): most
   subscriptions spend their month waiting. The host hibernates the
   coldest past the bound after each turn and loads an actor back when an
@@ -139,8 +138,12 @@ name with `host.chart` first.
 - **An I/O processor** (`urn:billing:notify`) for the customer
   notifications.
 - **A `SimulatedClock`** everywhere: four months take under a second.
-- **Both datamodels**, which differ here: the native one refuses a `Date`
-  in a variable, QuickJS keeps it.
+- **Portable charts** (`datamodel="ecmascript"`, QuickJS): the
+  subscription and the trial have no script, their logic is their
+  states, timers and guards, and their values are plain data (a `Date`
+  included, which QuickJS writes out), so they run sandboxed on the
+  host's default datamodel. The application's part, payments, the store
+  and the rollout, is outside the charts.
 
 The requests pool, which every running charge holds a place of, grows
 when the invocations fill it.
@@ -151,7 +154,7 @@ From `tinyactors-napi`, after `mise run build`:
 
 ```sh
 node examples/subscription-billing/main.mjs                 # or: bun examples/subscription-billing/main.mjs
-node examples/subscription-billing/main.mjs --customers 2000 --trials 400 --resident 300 --datamodel quickjs
+node examples/subscription-billing/main.mjs --customers 2000 --trials 400 --resident 300
 ```
 
 It prints the rollout as it goes, then what happened and the checks:
@@ -160,22 +163,20 @@ It prints the rollout as it goes, then what happened and the checks:
 day 45: 234 actors, 40 in memory, 194 hibernated
 day 45: deployed release 2 as segment 1: new actors are of it from now on
 day 45: canary sub-c0111: 1 moved, 0 failed, on release 2
-day 45: subscription: migration 2 moved 193, 16 failed, 2 still pending at its timeout
+day 45: subscription: migration 2 moved 211, 0 failed, 0 still pending at its timeout
 day 45: trial: migration 3 moved 22, 0 failed, 0 still pending at its timeout
-day 45: subscription: 17 actors still on an older release
+day 45: subscription: 0 actors still on an older release
 day 45: trial: 0 actors still on an older release
-day 120: pass 1: retried the 15 still on release 1 (17 after the rollout): 15 moved, 0 failed
 
-121 days in 379 ms on the native datamodel
-rollout: canary sub-c0111 on release 2; subscription 193 moved, 16 failed, 2 pending; trial 22 moved, 0 failed, 0 pending
-231 migrated events in all, 209 upgrades seen by the charts; 8 paused on release 2
-595 invoices paid (468 by release 2), 84 failed payments, 16 suspensions after a grace period, 27 cancelled, 40 trials converted
-memory: 40 of 234 in memory before the rollout, 40 of 213 at the end; 1456 hibernations, 1283 loaded from the store; 173 blobs stored
+120 days in 232 ms
+rollout: canary sub-c0111 on release 2; subscription 211 moved, 0 failed, 0 pending; trial 22 moved, 0 failed, 0 pending
+234 migrated events in all, 212 upgrades seen by the charts; 9 paused on release 2
+594 invoices paid (502 by release 2), 84 failed payments, 19 suspensions after a grace period, 27 cancelled, 40 trials converted
+memory: 40 of 234 in memory before the rollout, 40 of 213 at the end; 1503 hibernations, 1330 loaded from the store; 173 blobs stored
 segments: 1 live, 1 retired
 every charge invoiced once, every invoice numbered in order, nothing left on release 1
 ```
 
-The 16 that failed hold release 1's coupon stamp; on quickjs none fail.
 The checks: every customer was charged exactly what their invoices say,
 each customer's invoices are numbered 1, 2, 3, ... across both releases
 (no renewal lost or doubled by the migration), the `migrated` events
@@ -190,7 +191,7 @@ node examples/subscription-billing/test.mjs
 bun test ./examples/subscription-billing/test.mjs
 ```
 
-Each case runs on both datamodels on a `SimulatedClock`, with a gateway
+Each case runs on a `SimulatedClock`, with a gateway
 the test can hold so a charge stays in flight. A test waits with
 `billing.settle()`, which turns until the gateway's due answers have
 reached the host, since `host.idle()` does not wait for the payment

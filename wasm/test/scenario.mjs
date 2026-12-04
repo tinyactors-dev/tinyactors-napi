@@ -18,7 +18,7 @@ export const HELLO = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.
   <final id="done"/>
 </scxml>`;
 
-export const LOGGING = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="logging" initial="a">
+export const LOGGING = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="node" name="logging" initial="a">
   <state id="a"><onentry><log label="it" expr="greeting"/></onentry></state>
 </scxml>`;
 
@@ -83,7 +83,7 @@ export function compile(module, charts, resolver) {
 
 // A host over the C layer: its handler object is what the imports call.
 export class RawHost {
-  constructor(module, { config, datamodel = 0, effect, datamodelEntry } = {}) {
+  constructor(module, { config, datamodels = [], effect, datamodelEntry } = {}) {
     this.module = module;
     this.errors = [];
     this.effects = [];
@@ -96,9 +96,11 @@ export class RawHost {
       module.setWord(0, at);
       module.setWord(1, length);
       module.setWord(2, this.id);
-      module.setWord(3, datamodel);
-      module.setWord(4, 0);
-      module.setWord(5, 0);
+      // the record of ta_web_host_new: words 3 and 8-9 the datamodels' kinds
+      // (1 the runtime's, 2 QuickJS), 6-7 the nonce, 10-15 QuickJS's limits
+      for (let word = 3; word < 16; word++) module.setWord(word, 0);
+      module.setWord(3, datamodels.length);
+      datamodels.forEach((kind, i) => module.setWord(8 + i, kind));
       const host = module.call('ta_web_host_new', module.env);
       if (host === 0) throw module.refusal(module.word(0) | 0, 'the config was refused');
       return host;
@@ -316,7 +318,7 @@ export function forwarding(module) {
   let host = null;
   host = new RawHost(module, {
     config: { systemID: 'web' },
-    datamodel: 1,
+    datamodels: [1],
     datamodelEntry(entry, slot) {
       entries.push(entry);
       if (entry === ENTRY.LOG) {

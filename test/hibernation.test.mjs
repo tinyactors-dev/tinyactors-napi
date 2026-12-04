@@ -1,11 +1,11 @@
 // Hibernation (docs/plan.xml, p2-hibernate; translated from
 // tinyactors-cpython/tests/test_hibernation.py): sweep, hibernate, the
 // store a WAKE loads from and wake, on the datamodel under test. A blob is a Uint8Array
-// copied once; a hibernated native session leaves nothing in the engine;
+// copied once; a hibernated "node" session leaves nothing in the engine;
 // its events and its delayed sends wait in the host until the application
 // wakes it; a value outside the value table keeps it resident.
 import { Host, SimulatedClock } from '@tinyactors/node';
-import { CONFIG, DATAMODEL, ENGINE, equal, hostWith, scxml, status, throws, typeError } from './charts.mjs';
+import { CONFIG, DATAMODEL, ENGINE, equal, hostWith, indexOfBytes, scxml, status, throws, typeError } from './charts.mjs';
 import { collect, run, test } from './harness.mjs';
 
 /** The counter: `inc` counts and keeps its data, `report` logs both and
@@ -111,6 +111,35 @@ test('events wait until the wake: one WAKE however many come, then they run in o
   host.close();
 });
 
+test('an actor running a service hibernates, and what the service sends wakes it', async () => {
+  const logs = new Logs();
+  const store = new Store();
+  const invocations = [];
+  const services = { svc: (invocation) => { invocations.push(invocation); return {}; } };
+  const waiter = scxml('waiter', `
+    <state id="s">
+      <invoke type="svc" id="call" src="svc:x"/>
+      <transition event="answer"><log label="w" expr="'answer ' + _event.data.v"/></transition>
+      <transition event="done.invoke.call" target="done"/>
+    </state>
+    <final id="done"/>`);
+  const host = hostWith({ waiter }, { log: logs.handler, store, services });
+  const session = host.spawn(host.chart('waiter'));
+  await host.idle();
+  equal(invocations.length, 1, 'its service started');
+  store.put(session, host.hibernate(session)); // the service does not hold it
+  invocations[0].sendBack('answer', { v: 7 });
+  await host.idle();
+  equal(store.wakes.length, 1, 'the service\'s event woke it, from the store');
+  equal(logs.labelled('w').join('|'), 'answer 7', 'and it took the event');
+  store.put(session, host.hibernate(session));
+  invocations[0].done();
+  await host.idle();
+  equal(store.wakes.length, 2, 'its done woke it again');
+  throws(() => host.actor(session.id), status('TA_ERROR_STALE'), 'and it ended');
+  host.close();
+});
+
 test('without a store the effect is dropped: the actor stays hibernated until wake', async () => {
   const logs = new Logs();
   const host = hostWith({ counter: counter() }, { log: logs.handler });
@@ -198,8 +227,8 @@ test('a value outside the table keeps the actor resident, and the error names th
   host.close();
 });
 
-test('native: a Map, a class instance, a Date or an XML document in a variable keeps the actor resident', async () => {
-  if (DATAMODEL !== 'native') return; // quickjs stores what its engine can
+test('node: a Map, a class instance, a Date or an XML document in a variable keeps the actor resident', async () => {
+  if (DATAMODEL !== 'node') return; // quickjs stores what its engine can
   const odd = (data, assign) => scxml('odd', `
     <datamodel>${data}</datamodel>
     <state id="s"><transition event="odd">${assign}</transition></state>`);
@@ -216,8 +245,8 @@ test('native: a Map, a class instance, a Date or an XML document in a variable k
   }
 });
 
-test('native: a hibernated actor holds nothing in the engine; its values come back with the blob', async () => {
-  if (DATAMODEL !== 'native') return; // quickjs's heap is its own malloc
+test('node: a hibernated actor holds nothing in the engine; its values come back with the blob', async () => {
+  if (DATAMODEL !== 'node') return; // quickjs's heap is its own malloc
   const chart = scxml('big', `
     <datamodel><data id="big" expr="[]"/></datamodel>
     <state id="s">
@@ -252,17 +281,25 @@ test('native: a hibernated actor holds nothing in the engine; its values come ba
   host.close();
 });
 
-test('a chart with helpers: its var comes back with the blob, its helpers with the chart', async () => {
-  const chart = scxml('helpers', `
+test('a chart\'s scripts: an ecmascript blob keeps their globals, a "node" blob holds its <data> only', async () => {
+  const chart = DATAMODEL === 'ecmascript'
+    ? scxml('scripts', `
     <script>var count = 10; function next(n) { return n + 1; }</script>
     <state id="s">
       <transition event="tick"><script>count = next(count);</script></transition>
       <transition event="report"><log label="count" expr="String(next(count))"/></transition>
+    </state>`)
+    : scxml('scripts', `
+    <datamodel><data id="count" expr="10"/></datamodel>
+    <script>var scratch = 1; function next(n) { return n + 1; }</script>
+    <state id="s">
+      <transition event="tick"><script>function next(n) { return n + 1; } count = next(count);</script></transition>
+      <transition event="report"><log label="count" expr="String(count + 1)"/></transition>
     </state>`);
   const logs = new Logs();
   const store = new Store();
-  const host = hostWith({ helpers: chart }, { log: logs.handler, store });
-  const session = host.spawn(host.chart('helpers'));
+  const host = hostWith({ scripts: chart }, { log: logs.handler, store });
+  const session = host.spawn(host.chart('scripts'));
   host.send(session, 'tick');
   host.send(session, 'tick');
   await host.idle();
@@ -270,33 +307,44 @@ test('a chart with helpers: its var comes back with the blob, its helpers with t
   store.put(session, blob);
   host.send(session, 'report');
   await host.idle();
-  equal(logs.labelled('count').join('|'), '13', 'the var kept, the helper the chart\'s');
+  equal(logs.labelled('count').join('|'), '13', 'the state kept');
   host.close();
-  if (DATAMODEL === 'native') {
+  if (DATAMODEL === 'node') {
     const text = new TextDecoder().decode(blob);
-    if (text.includes('next')) throw new Error('the blob holds the helper');
+    if (text.includes('scratch') || text.includes('next')) throw new Error('the blob holds a script\'s name');
   }
 });
 
-test('a script\'s let: native refuses the script and hibernates the actor, quickjs keeps the binding', async () => {
-  const chart = scxml('lexical', `
-    <script>let count = 10;</script>
-    <state id="s">
-      <transition event="tick"><script>count = count + 1;</script></transition>
-      <transition event="report"><log label="count" expr="typeof count === 'number' ? String(count) : 'none'"/></transition>
-      <transition event="error.execution"><log label="error" expr="_event.name"/></transition>
-    </state>`);
+test('node: a blob that holds a name its chart does not declare is refused, naming it', async () => {
+  if (DATAMODEL !== 'node') return; // the node datamodel's own, run on its pass
+  const chart = scxml('kept', `
+    <datamodel><data id="zqvarA" expr="1"/></datamodel>
+    <state id="s"><transition event="report"><log label="v" expr="String(zqvarA)"/></transition></state>`);
   const logs = new Logs();
-  const store = new Store();
-  const host = hostWith({ lexical: chart }, { log: logs.handler, store });
-  const session = host.spawn(host.chart('lexical'));
-  host.send(session, 'tick');
+  const host = hostWith({ kept: chart }, { log: logs.handler });
+  const session = host.spawn(host.chart('kept'));
   await host.idle();
-  store.put(session, host.hibernate(session));
+  const blob = host.hibernate(session);
+  // the same chart's blob, its variable renamed: as a blob written before a
+  // script's names were its own holds a name the chart does not declare
+  const renamed = new Uint8Array(blob);
+  const at = indexOfBytes(renamed, new TextEncoder().encode('zqvarA'));
+  if (at < 0) throw new Error('the blob does not hold its variable');
+  renamed[at + 5] = 'B'.charCodeAt(0);
+  throws(() => host.wake(session, renamed), (error) => {
+    status('TA_ERROR_INVALID')(error);
+    if (!error.message.includes('`zqvarB`') || !error.message.includes('does not declare')) throw new Error(`the message: ${error.message}`);
+  }, 'refused, naming it');
+  // without the chart that wrote it (a blob from before blobs named theirs), refused too
+  const unnamed = new Uint8Array(renamed);
+  const chartAt = indexOfBytes(unnamed, new TextEncoder().encode('chart'));
+  if (chartAt < 0) throw new Error('the blob does not name its chart');
+  unnamed[chartAt + 4] = 's'.charCodeAt(0);
+  throws(() => host.wake(session, unnamed), status('TA_ERROR_INVALID'), 'a blob that names no chart');
+  host.wake(session, blob);
   host.send(session, 'report');
   await host.idle();
-  if (DATAMODEL === 'native') equal(logs.lines.map(([label, text]) => `${label}: ${text}`).join('|'), 'error: error.execution|error: error.execution|count: none', 'refused');
-  else equal(logs.labelled('count').join('|'), '11', 'its binding kept');
+  equal(logs.labelled('v').join('|'), '1', 'its own blob wakes');
   host.close();
 });
 
@@ -480,9 +528,11 @@ test('sweep, hibernate and wake refuse numbers out of range', async () => {
 });
 
 test('a function declared in a transition\'s script, and a \'use strict\' that starts one, hibernate and wake', async () => {
-  // a chart-level var is a variable of the session; f is the script's at each run
+  // node: f is the script's at each run. quickjs: a script is global code, so f is
+  // the session's, a function, which no blob holds: hibernate refuses, naming it,
+  // and the actor stays resident
   const chart = scxml('blocks', `
-    <script>var n = 0;</script>
+    <datamodel><data id="n" expr="0"/></datamodel>
     <state id="s">
       <transition event="go"><script>function f() { return n + 1; } n = f();</script><log label="n" expr="String(n)"/></transition>
       <transition event="strict"><script>'use strict'; try { undeclared = 1; n = -1; } catch (e) { n = 100; }</script>
@@ -494,12 +544,16 @@ test('a function declared in a transition\'s script, and a \'use strict\' that s
   const session = host.spawn(host.chart('blocks'));
   host.send(session, 'go');
   await host.idle();
-  store.put(session, host.hibernate(session)); // f is the script's again at each run: not stored
+  const hibernate = () => {
+    if (DATAMODEL !== 'ecmascript') return store.put(session, host.hibernate(session));
+    throws(() => host.hibernate(session), (error) => /'f'.*function/.test(error.message), 'f is not stored');
+  };
+  hibernate();
   host.send(session, 'go');
   await host.idle();
   host.send(session, 'strict');
   await host.idle();
-  store.put(session, host.hibernate(session));
+  hibernate();
   host.send(session, 'go');
   await host.idle();
   host.close();

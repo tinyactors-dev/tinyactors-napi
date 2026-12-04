@@ -19,10 +19,13 @@ the 0.2.0 package in git history) or the proposals' sketches.
 
 ## Whom it serves
 
-First the **application developer writing JavaScript** on Node.js or Bun:
-chart logic in ECMAScript (the native `"ecmascript"` datamodel, in the
-application's own engine), a `Host` on the runtime's event loop, values
-that are JavaScript values. Then the **binding author**, held to the guide
+First the **application developer writing JavaScript** on Node.js or Bun,
+with two kinds of chart: portable charts (`"ecmascript"`, QuickJS, the
+sandbox, their logic in `.mjs` modules the image carries) and runtime
+charts (`"node"`, the application's own engine, their logic in the
+host's `modules`); `datamodels` registers the kinds a host runs
+(`ecmascript` alone by default), so it is the sandbox's boundary. A
+`Host` on the runtime's event loop, values that are JavaScript values. Then the **binding author**, held to the guide
 by the conformance suite, and the **maintainers**, who run one suite
 against every implementation. Every API item is a host input, a typed
 method over a posted message, or the handling of an effect
@@ -48,16 +51,12 @@ API"). Node's names and shapes (decided 2026-10-16, docs/plan.xml):
   copied once on first read (a first read after `close()`, which calls
   `ta_compile_free`, throws `TA_ERROR_STALE`; not a view: a detached
   external buffer is still read after the free, `boundary.md` section 7);
-  a compile call that also parses every expression and script of an
-  `"ecmascript"` chart with the engine (`new vm.Script` in the native
-  datamodel's shapes, nothing run; 2026-10-18,
-  l-p4-examples-iot-syntax-unchecked), each syntax error, and each
-  top-level declaration of a script ("The native "ecmascript"
-  datamodel"), a warning diagnostic at its element's line, an error with
-  `{warningsAsErrors}`
-  (core's `TA_COMPILE_WERROR`), since SCXML makes such an expression an
-  `error.execution` at its evaluation (W3C 156, 277, 309, 312, 344, 487,
-  488, 528 have them); `addImage(image)` returning the segment
+  the compile call reports what core's compiler reports, nothing more
+  (ADR 0022, packet c9), the same in every binding: an expression or a
+  script that does not parse compiles and is its evaluation's
+  `error.execution`, as SCXML says (W3C 156, 277, 309, 312, 344, 487,
+  488, 528 have them), and `{warningsAsErrors}` is core's
+  `TA_COMPILE_WERROR` over core's own warnings; `addImage(image)` returning the segment
   (`ta_host_add_image` copies the bytes); `chart(name)` over
   `ta_host_chart`; `spawn(ref, ...)` over `ta_host_spawn`, taking that
   reference.
@@ -355,11 +354,11 @@ The rules the Python binding follows hold here too (bindings.md, sections
   invokeid are the last invocation's strings when the text is the same,
   so a population shares them. What the handler returns is the service,
   kept with its record as `[invocation, service]` in a `Map` keyed by
-  core's (`SEGMENT`, `TOKEN`) as one `bigint`, on the handlers object the
+  core's `INVOCATION` id, a `bigint`, on the handlers object the
   wrapper holds: no `napi_ref`, no table of invoke ids, and gone with the
   handlers at close (dropped, not stopped).
   **`invocation.sendBack(event, data?, {traceparent}?)`** is `ta_host_send`
-  with `TA_EVENT_IN_FROM_INVOKE` and the token, **`invocation.done(data?,
+  with `TA_EVENT_IN_FROM_INVOKE` and the id, **`invocation.done(data?,
   {traceparent}?)`** with `TA_EVENT_IN_INVOKE_DONE` (the entry goes); both
   keep the invoke's trace unless given one (`null`: a new trace) and throw
   `TA_ERROR_STALE` once it ended or the host closed. A `TA_EFFECT_SEND`
@@ -382,7 +381,7 @@ The rules the Python binding follows hold here too (bindings.md, sections
   (unhandled, as a handler's promise's); after `close()` a settling
   promise is ignored. No handler, or a handler that throws: `ta_host_send`
   with `TA_EVENT_IN_ERROR_COMMUNICATION | TA_EVENT_IN_FROM_INVOKE` to the
-  invoker, none when an UNINVOKE of the same token follows in the open
+  invoker, none when an UNINVOKE of the same invocation follows in the open
   batch; a handler's error is reported as "The loop" says, while a type
   with no handler throws nothing (a chart picks the type: an untrusted
   one must not end the process). A failed start
@@ -511,6 +510,16 @@ The addon allocates almost nothing (bindings.md, section 6):
   process.
 - **Statuses are named by core:** a bare status in a message is
   `ta_status_name(status)` (`"TA_ERROR_STATE"`), never a table of ours.
+- **The binding's own blocks are counted** apart from core's: a host's
+  tables, arenas and the native datamodel's kept writer grow through
+  `ta_napi_counted_allocator` over the host's allocator, which counts the
+  bytes held, the peak and the blocks in the host (`ta_napi_counted`;
+  nothing per event: the allocator is called at growth and close); core's
+  host and the host's own block go to the allocator uncounted, since core
+  counts its own (`host.stats`' `allocatedBytes`). The addon's
+  `bindingMemory(host)` reads the count, and `lib/direct.mjs` does not
+  export it: no public API (docs/proposals/memory-accounting.md, O1).
+  Its test is in "Rules the suite cannot see".
 - **Where the allocator is called:** in the host's create and free, in
   the allocator (`src/module.c`, with `napi_adjust_external_memory`) and
   the environment's instance that holds it, and through core
@@ -604,68 +613,66 @@ The addon allocates almost nothing (bindings.md, section 6):
 - **Nesting is limited to 64**, which stops cycles but not a value that
   shares subtrees; the README says charts are trusted code.
 
-## The native "ecmascript" datamodel
+## The "node" datamodel
 
 Decided 2026-10-16 (docs/plan.xml, decisions d-datamodel, d-declarations,
 d-dom, d-separate):
 
-- **Two ECMAScript datamodels, completely separate.** The native one uses
-  the application's JavaScript objects in its own engine, as the
-  `"python"` datamodel uses Python's; quickjs is the sandbox, for charts
-  that are not trusted (`max_ops`, a bounded heap, its realms, passed
-  through from the Host's option). They share no code or text and meet
-  only in the suite they both pass. Both are named `"ecmascript"`, so a
-  host holds one: `new Host(config, {datamodel: "native" | "quickjs"})`,
-  and a host that names none gets `"native"`, the maintainer's exception
-  to "no defaults of our own" ("it's what most people will expect").
+- **Two ECMAScript datamodels, completely separate, each with its own
+  name** (ADR 0022). `"node"` uses the application's JavaScript objects
+  in its own engine, as the `"python"` datamodel uses Python's;
+  `"ecmascript"` is always QuickJS, the sandbox, for charts that are not
+  trusted (`max_ops`, a bounded heap, its realms, passed through from the
+  Host's option). They share no code or text and meet only in the suite
+  they both pass. A chart names the one it runs on, and a host registers
+  the ones its charts need, in order: `new Host(charts, {datamodels:
+  {node: {}, ecmascript: {maxOps, memoryLimit, stackLimit, realm}}})`
+  (core's `ta_host_environment` list; an effect's `DATAMODEL` indexes
+  it); a host that names none registers `ecmascript` alone, and
+  `ta_host_add_image` refuses a chart whose datamodel the host lacks.
 - **Charts evaluate in one `node:vm` context per host, never the
-  application's realm**, and each session is a scope object inside it,
-  whatever its chart's scripts declare (the maintainer, 2026-11-19: "cut
-  the declaring-chart context, keep native as default"; the context per
-  session of a declaring chart cost about 143 KB on node and 60 KB on
-  bun, and one that declared with `let`, `const` or `class` could never
-  hibernate). What a script declares at its top level is asked of the
-  engine, in the context, by the kit's `script` (`realm.js`; the addon
-  parses no JavaScript): a candidate name is declared when the script
-  followed by `let <name>` does not parse as a strict function body,
-  lexically when the script followed by `var <name>` does not either, and
-  a function when `typeof` reads one before any statement runs.
-  - A chart-level script's (`TA_EXPRESSION_GLOBAL_SCRIPT`'s) functions
-    are the chart's helpers, made once per chart at `chart_attach` from
-    the script's text (`'use strict';return {f, ...};` ahead of it, no
-    statement run) onto its scopes' prototype, so every expression of the
-    chart's sessions sees them through `with (scope)` and no other chart
-    does. A helper closes over the context's globals only: it takes the
-    session's variables as arguments. Its other statements run once per
-    session, as SCXML runs a chart-level script, the helpers visible.
-  - A script's top-level `var`s are variables of the session: on the
-    chart's shape, read from the scope before the script runs and written
-    back after (`try { ... } finally { ... }` around it), so W3C 302, 303
-    and 304 hold and a `var` hibernates as a `<data>` does.
-  - A top-level `let`, `const` or `class`, in any script, refuses the
-    script: each evaluation of it is `error.execution`, the message
-    naming the `<data id>` to declare instead. Inside a block or a
-    function they are the script's own.
-  - A function a script of executable content declares is that run's,
-    local to the strict function the script runs in.
-  - The compile call reports each top-level `let`, `const` or `class`,
-    and each top-level `var` (a variable of the session), as a warning at
-    the script's line, an error with `{warningsAsErrors}`, asked of the
-    application's kit (`advice`): it is not refused at compile time, since
-    the compile call cannot know which
-    datamodel will run the image, and quickjs runs a declaring script as
-    global code (refusing it there would refuse quickjs's charts too);
-    SCXML makes a bad script an `error.execution` at its evaluation.
+  application's realm**, and each session is a scope object inside it
+  (the maintainer, 2026-11-19: "cut the declaring-chart context"; the
+  context per session of a declaring chart cost about 143 KB on node and
+  60 KB on bun).
+- **A script is a function body** (ADR 0022, decisions 5 and 13): every
+  `<script>`, chart-level (`TA_EXPRESSION_GLOBAL_SCRIPT`) or not, is
+  compiled as an expression is, a strict function inside `with (scope)`,
+  so its `var`, `let`, `const`, `class` and `function` declarations are
+  its run's own and an assignment to a name the session does not declare
+  throws (`error.execution`). Nothing analyses a script: the addon and the
+  kit parse no JavaScript. A session's state is its `<data>`, the names
+  its `<foreach>`es bind and its `_event`.
 - **A scope is shaped once per chart:** a per-chart constructor whose
   properties are, from the start, the `<data>` ids, the names a
-  `<foreach>`'s item and index and a script's top-level `var`s bind, the
-  session's link and `_event`, over a frozen prototype of null prototype
-  holding the system variables as read-only accessors (and, for a chart
-  with helpers, a frozen prototype of the chart's own over it holding
-  them) (V8 makes an
-  `Object.create(null)` object a dictionary: 280 B against 56 to 64 B).
-  `_event` is a non-writable data property redefined at each
-  `bind_event`.
+  `<foreach>`'s item and index bind, the session's link and `_event`, over
+  a frozen prototype of null prototype holding the system variables as
+  read-only accessors (V8 makes an `Object.create(null)` object a
+  dictionary: 280 B against 56 to 64 B). `_event` is a non-writable data
+  property redefined at each `bind_event`.
+- **The host's modules** (`options.modules`, ADR 0022): the
+  application's synchronous functions a `"node"` chart calls by the
+  module's name. The application's kit checks them at the host's
+  creation (`checked`: each module's own enumerable functions, frozen; an
+  async or generator function refused) and the shared context's kit
+  installs them (`install`, before any chart attaches): a frozen object
+  of wrappers per module, made in the context, on a frozen prototype
+  between the scopes' constructors and the system variables, so a session
+  costs nothing more. The checked modules are kept on the handlers object
+  and held weakly by the context (handler closures make cycles). A call
+  runs the application's function with `this` a `Proxy.revocable` of the
+  evaluating session's scope (the instance's `evaluating` and `session`,
+  set by the entry's frame), reading every name as a copy and writing the
+  chart's declared names only, revoked when it returns; its arguments are
+  copied into the application's realm and its result into the context's;
+  a thenable result is the call's `error.execution`. A module named like
+  a declared name, a system variable, `In` or a global of the context
+  makes `shape` throw, and `chart_attach` writes `chart `NAME`: ...` into
+  core's `chart->error` (`TA_ERROR_UNSUPPORTED`, `addImage`'s message).
+  While a session's entry runs, `ta_napi_host_of` refuses every call of
+  that host (`TA_ERROR_STATE`): a module may call another host, never its
+  own. The wasm package does the same over its realm (`datamodel.mjs`,
+  `host.mjs`, `wasm/src/datamodel.c`).
 - **Expressions compile one at a time, lazily,** at their first
   evaluation, in the context's shape sloppy outer `with (scope)`, strict
   inner function, so an undeclared assignment throws and a syntax error
@@ -690,17 +697,22 @@ d-dom, d-separate):
   for text, else from the session's own.
 - **Hibernation writes the session out** (decided 2026-10-16, as the
   Python binding's "hibernation writes the session out"; docs/plan.xml,
-  p2-hibernate). `serialize` writes the session's variables and its
-  `_event` as one CBOR document through the value table, `{"vars": {name:
-  value}, "event": [its eight fields, then core's ids of its name, invoke
-  and origintype] | null}`, into the writer the datamodel keeps until its
+  p2-hibernate). `serialize` writes the chart that wrote it, the
+  session's variables and its `_event` as one CBOR document through the
+  value table, `{"chart": [segment, index], "vars": {name: value},
+  "event": [its eight fields, then core's ids of its name, invoke and
+  origintype] | null}`, into the writer the datamodel keeps until its
   next call; core puts the bytes in the blob and calls `destroy`, which
   removes the row, so a hibernated session holds nothing in the engine.
   The ids live in the session's row (set at `bind_event`), not on the
   frozen `_event`. A session's variables are its scope's own names but
-  `_event`; the chart's helpers are the chart's, on its prototype, and
-  never written. `deserialize` makes a new scope and copies the blob's
-  variables its chart declares into it with the context's constructors.
+  `_event`. `deserialize` makes a new scope and copies the blob's
+  variables its chart declares into it with the context's constructors;
+  a blob its chart wrote (its `"chart"`, or none: one written before
+  blobs named their chart) that holds a name the chart does not declare
+  (a script's variable, written before scripts were function bodies) is
+  refused with `TA_ERROR_INVALID`, the reason naming it for `host.wake`'s
+  error, as a snapshot's session that holds one refuses the restore.
   A value outside the table (a function,
   a `Map`, a `Date`, a class's instance, an XML document) refuses too, and
   the datamodel keeps why (the variable's name and the value table's
@@ -719,8 +731,7 @@ d-dom, d-separate):
   Python's `row->extra` holds them (no field in the session's row: the
   link is the session's already). `migrate` answers them, exactly the old
   chart's variables, as one payload copied into the shared context. The
-  new scope has the new chart's names and helpers; no script runs: a
-  `var` the new chart's scripts declare is there, `undefined`, and core
+  new scope has the new chart's names; no script runs, and core
   initializes the new chart's added `<data>`.
 - **Snapshots write every row out** (decided 2026-10-16, as the Python
   binding's "Snapshots of the datamodel"; docs/plan.xml, p2-snapshot).
@@ -728,9 +739,10 @@ d-dom, d-separate):
   empty buffer: `TA_ERROR_STATE` from a handler, with an effect or a reply
   pending, or during a migration, before any state is built), then packs
   (`ta_host_snapshot_pack`, labelled `tinyactors-napi`) one CBOR map of
-  the host's one datamodel: `{"quickjs": bytes}`
-  (`ta_datamodel_ecmascript_snapshot`, written into room for the last
-  state's length and a quarter more) or `{"native": {...}}`, the session,
+  the host's datamodels, a key per registered datamodel in their order,
+  each value bytes: `"quickjs"` (`ta_datamodel_ecmascript_snapshot`,
+  written into room for the last state's length and a quarter more) and
+  `"node"` (a map of the session,
   payload and loop tables' handle namespaces (`ta_table_snapshot`) and
   every row: a session's chart by its attachment's segment and index
   (`ta_datamodel_chart.segment`, kept in the chart's row: two segments may
@@ -738,7 +750,7 @@ d-dom, d-separate):
   with core's ids, its link's `_sessionid`, `_name` and processors, its
   params, a payload's value and references, a
   `<foreach>`'s items, each value as CBOR bytes of its own so a value
-  nests as deep as in a send. What hibernation refuses the snapshot
+  nests as deep as in a send). What hibernation refuses the snapshot
   refuses (`TA_ERROR_UNSUPPORTED`, the message naming the variable), and
   the host goes on. `Host.restore` is a static method that makes the host
   through the constructor (the instance's `restoring`, taken at the
@@ -746,67 +758,25 @@ d-dom, d-separate):
   `ta_host_snapshot_image` and `ta_host_restore` in place of
   `ta_host_create`; it reads the snapshot's bytes only after the config
   is written (a getter may run JavaScript) and copies them when they are
-  not 8-aligned. Then, before anything runs, the datamodel: quickjs's
-  `ta_datamodel_ecmascript_restore`, or the native tables' namespaces
+  not 8-aligned. Then, before anything runs, each datamodel: quickjs's
+  `ta_datamodel_ecmascript_restore`, and the node tables' namespaces
   back (`ta_table_restore`) and every row filled at its handle, a row
   twice or one the tables do not hold refused, sessions made again as a
-  wake makes them. The options' datamodel must be the snapshot's, and the
+  wake makes them. The options' `datamodels` must register the
+  snapshot's, in the same order (the message naming the missing one), and the
   effective config's `systemID` the pack's (`TA_ERROR_INVALID`). The
   clock goes on from the snapshot's time: the ticks it reads carry an
   offset (`ticks_offset`, mod 2^64) set at the restore, whatever clock
   reads them.
-- **Measured cost per session** (`mise run measure`, 2026-10-17: x86_64
-  Linux 6.18, Intel Xeon @ 2.10GHz, 4 CPUs, 16 GiB; node 22.23.3 with V8
-  12.4, bun 1.4.1; 10,000 actors of a chart with three `<data>`, one of
-  them a list, resident and idle; all four from one run, this machine's,
-  not the Python binding's): bytes per actor
-
-  | runtime, datamodel | resident | engine heap | region | after one event: resident | heap |
-  |---|---|---|---|---|---|
-  | node, native | 1188 | 197 | 287 | 1589 | 281 |
-  | node, quickjs | 891 | 10 | 287 | 1363 | 11 |
-  | bun, native | 1632 | 255 | 287 | 2602 | 345 |
-  | bun, quickjs | 1195 | 24 | 287 | 1602 | 24 |
-
-  The engine heap is node's `heapUsed + external` and bun's `heapSize +
-  extraMemorySize` after a forced collection; quickjs's heap is its own
-  malloc, in resident only. Resident varies between runs (bun's native
-  1632 to 1919 B in three runs that day; heap and region do not). The Python binding measured 433 B resident
-  on its `"python"` datamodel and 1104 B on quickjs on its own machine
-  (`tinyactors-cpython/AGENTS.md`): not comparable with these, which are
-  another machine's. A native session's heap is its scope (64 B on node),
-  its link (60 B), its list, its `_sessionid` and its element of the
-  host's `scopes` array (8 B); after one event its
-  `_event` adds about 85 B. Resident above heap and region is the
-  engine's, much of it a fixed cost the population amortizes: V8's young
-  generation grows during the spawns (about 300 B an actor of
-  `new_space` at 10,000), so at 40,000 the native datamodel is 747 B
-  resident on node and 971 B on bun (`--actors 40000`, 2026-10-16).
-  The region is sized up front here (`maxActors`); grown from the default
-  size it grows only the pool that ran out, by a quarter of the region
-  when that is at most 16 times the pool, and never shrinks (docs/allocation.md, finding 6, measured the
-  doubling of every pool it replaced: 48,967,040 B at 40,000 actors
-  against 10,415,192 B sized for them). The host's tables
-  add a slot per row, the row and core's 8 B record: 32 B a session.
-  **A session holds no `napi_ref`** (2026-10-17, docs/allocation.md,
-  finding 3): node's is a `v8impl::Reference` and its global handle,
-  about 96 B an actor of malloc (glibc's bytes in use, 160.4 B an actor
-  with it, 63.9 B without, 52 to 65 B of either the session table), so
-  the scopes are one JavaScript array per host at the row's slot and the
-  row is 24 B. Before and after, three runs each of `mise run measure`:
-  node native resident 1282, 1278, 1277 B and 1188, 1185, 1192 B (after
-  one event 1647, 1679, 1720 and 1589, 1593, 1579), heap 189 and 197 B;
-  bun native 2058, 2024, 2071 and 1632, 1661, 1919. Per event (the
-  benchmark of 10,000 actors of `fit`, one event to each per round, the
-  least of 40 rounds, pinned to one CPU, builds alternating, the mean of
-  12 runs on node and 8 on bun): node 5.225 us before, 5.198 us after;
-  bun 3.599 and 3.561. The array's read (`napi_get_element`) alone cost
-  node 1 to 3 % an event in three such series (5.277 us against 5.225 in
-  this one), since each entry reads its scope; the shared
-  context, which only a compilation needs, is no longer read per entry,
-  and that pays for it. Before the system
-  variables were made lazy, an earlier run on this machine gave 356 B of
-  heap on node and 448 B on bun (1565 B and 2135 B resident).
+- **What a session costs** is the memory example's to say
+  (`examples/memory/`, run by `mise run examples memory`): per actor,
+  message, delayed send and hibernated actor, the core's reservation and
+  use from its definitions and counters, the host's other allocations,
+  quickjs's heap with its blocks, and the process's memory beside them,
+  informational (docs/proposals/memory-accounting.md). A native session's
+  data lives in the application's engine, which no column of ours sees;
+  its row in the binding's session table (24 B and a slot) is the
+  binding's, counted by `bindingMemory` ("The binding's memory").
 
 ## Rules the suite cannot see, each with a test of its own
 
@@ -826,6 +796,12 @@ file.
   be seen: neither runtime runs JavaScript when a reference is deleted (a
   `FinalizationRegistry` callback is a task of its own), so the test shows
   that what the drops hold goes at the flush.
+- **The compile call reports what core's compiler reports**, nothing
+  more: a syntax error in an expression or a script compiles and is its
+  evaluation's `error.execution`. Test: `test/compile.test.mjs:
+  'compileCharts reports what core's compiler reports: a syntax error in
+  an expression or a script compiles, and is its evaluation's
+  error.execution'`.
 - **Handles are `ta_table` handles** with a generation: a stale one is
   refused, never a pointer. Tests: `test/rules.test.mjs: 'rows are
   handles: a slot reused under a new generation gives each session and
@@ -841,30 +817,25 @@ file.
   Tests: `test/datamodel.test.mjs: 'the scope refuses an undeclared
   assignment, a system variable and _event'` and `'a syntax error is its
   own evaluation's error.execution: the chart's other expressions run'`.
-- **A script's top-level declarations are the session's or the chart's,
-  never a context of their own:** a chart-level script's functions are
-  its chart's helpers, made once and on its prototype only, seeing no
-  session variable by name; a top-level `var` is a variable of the
-  session, kept between runs and hibernated; a top-level `let`, `const` or
-  `class` is the script's `error.execution`, and the compile call reports
-  each at the script's line. Tests: `test/datamodel.test.mjs: 'a
-  chart-level script's functions are the chart's helpers (W3C 452), its
-  top-level var the session's'`, `'a script's top-level var is a variable
-  of the session, kept between its runs (W3C 303)'`, `'the native
-  datamodel refuses a script's top-level let, const and class:
-  error.execution, naming <data>'`, `'the native datamodel: helpers see no
-  session variable, and are their chart's alone'` and `'the native
-  datamodel: a function a script of executable content declares is that
-  run's'`; `test/compile.test.mjs: 'compileCharts reports a script's
-  top-level declarations at the script's line: let, const and class
-  refused, var a variable, both naming <data>'`;
-  `test/hibernation.test.mjs: 'a chart with helpers: its var comes back
-  with the blob, its helpers with the chart'` and `'a script's let: native
-  refuses the script and hibernates the actor, quickjs keeps the
-  binding'`; `test/snapshot.test.mjs: 'a chart with a var and a helper:
-  the var comes back with the snapshot, the helper with the chart'`;
-  `test/migration.test.mjs: 'native: a chart with a var and a helper
-  migrates: its old names go, the new chart's var is declared'`.
+- **A `"node"` chart's script is a function body; a session's state is
+  its `<data>`:** a script's `var`, `let`, `const`, `class` and
+  `function`, chart-level or not, are its run's own; an assignment to a
+  name the session does not declare is `error.execution`; a blob, a
+  migration and a snapshot hold the `<data>` (and `<foreach>` names) and
+  `_event` only, and a blob of the same chart that holds another name is
+  refused with `TA_ERROR_INVALID` naming it. Tests:
+  `test/datamodel.test.mjs: 'the node datamodel: a script is a function
+  body: its var, let, const, class and function are its run's own'`,
+  `'the node datamodel: an assignment to a name the session does not
+  declare is error.execution'` and `'ecmascript: a script is global code:
+  a chart-level script's functions and vars are the session's (W3C 452,
+  303)'`; `test/hibernation.test.mjs: 'a chart's scripts: an ecmascript
+  blob keeps their globals, a "node" blob holds its <data> only'` and
+  `'node: a blob that holds a name its chart does not declare is refused,
+  naming it'`; `test/snapshot.test.mjs: 'a chart's scripts: ecmascript's
+  globals come back with the snapshot, a "node" session's <data> only'`;
+  `test/migration.test.mjs: 'node: a chart whose scripts declare
+  migrates with its <data>: the old bindings hold no script's name'`.
 - **One handle scope per vtable entry:** a run is one native call, so
   handles opened by the entries would pile up until it returns
   (`napi_open_handle_scope` around each entry). No test: handles live
@@ -950,8 +921,8 @@ file.
   (`ta_napi_host_output` in `src/host.c`).
 - **A hibernated native session holds nothing in the engine**, and what
   the value table cannot hold keeps it resident. Tests:
-  `test/hibernation.test.mjs: 'native: a hibernated actor holds nothing in
-  the engine; its values come back with the blob'`, `'native: a Map, a
+  `test/hibernation.test.mjs: 'node: a hibernated actor holds nothing in
+  the engine; its values come back with the blob'`, `'node: a Map, a
   class instance, a Date or an XML document in a variable keeps the actor
   resident'` and `'a value outside the table keeps the actor resident, and
   the error names the variable'`.
@@ -989,6 +960,42 @@ file.
   invoker'`, `'a restore without the service tells the invoker, and
   throws nothing'` and `'no service for the type is a communication error
   for the invoker, and nothing is thrown'`.
+- **The host's modules are synchronous, copied and fenced off from
+  their host:** each is checked at creation (an async, generator or async
+  generator function a `TypeError` naming it; `modules` without the
+  `node` datamodel a `TypeError`), its functions' arguments and results
+  copied each way and a thenable result the call's `error.execution`;
+  `this` a revocable view that reads every name and writes declared names
+  only; a module named like a declared name, a system variable, `In` or a
+  global refuses the chart at attach, naming both; a missing one is a
+  `ReferenceError`; a call into its own host is refused with
+  `TA_ERROR_STATE` (`ta_napi_host_of`: the instance's `evaluating` and
+  `session`), another host is called; a session that calls modules
+  hibernates, migrates and is snapshotted as any other. Tests:
+  `test/modules.test.mjs: 'modules: a chart calls a module's function by
+  its name; its arguments and result are copies'`, `'modules: `this`
+  reads the session and writes its declared names only, and is revoked
+  after the call'`, `'modules: a thenable result, a throw and a missing
+  module are the call's error.execution'`, `'modules: an async or
+  generator function is refused at the host's creation, naming it'`,
+  `'modules: a module named like a declared name, a system variable, In
+  or a global refuses the chart, naming both'`, `'modules: a module's
+  call into its own host is refused with TA_ERROR_STATE; another host is
+  called'` and `'modules: a session that calls them hibernates, migrates
+  and is snapshotted as any other'`.
+- **A `.mjs` module belongs to an `"ecmascript"` chart:** core's portable
+  modules (`TA_EXPRESSION_MODULE`) run on QuickJS from the image; a
+  `"node"` chart that declares one is refused at `chart_attach`
+  (`TA_ERROR_UNSUPPORTED`, `addImage`'s message `chart `NAME`: `FILE`
+  (line N): ...`), since its modules are the host's. Tests:
+  `test/modules.test.mjs: 'portable modules: core's fixture runs an
+  ecmascript cart's .mjs modules from the image'` and `'portable modules:
+  a "node" chart that declares a .mjs is refused at addImage, naming the
+  file'`.
+- **The binding's own blocks are counted, and close frees every one:**
+  after `close()` the count of a host's tables, arenas and writers is 0
+  bytes, and `close()` allocates nothing. Test: `test/memory.test.mjs:
+  'the binding's own blocks are counted, and none is left after close'`.
 - **Sweep and wake refuse numbers out of range**, never wrapped. Test:
   `test/hibernation.test.mjs: 'sweep, hibernate and wake refuse numbers out
   of range'`.
@@ -1038,33 +1045,81 @@ file.
 - **Refusals no input reaches.** `TA_RUN_EXHAUSTED` comes only when the
   host's allocator refuses a pool's growth and `TA_RUN_FAULT` only from a
   run with a batch open (which the drain before every run rules out) or a
-  segment that cannot grow past core's limits (millions of actors); a
-  typed method's `TA_ERROR_STATE` at the post needs JavaScript inside a
-  run, which no chart reaches (it gets no application object), and
-  `TA_ERROR_NO_MEMORY` an allocator that refuses. The addon adds no test
+  segment that cannot grow past core's limits (millions of actors), and
+  `TA_ERROR_NO_MEMORY` an allocator that refuses (a host's module that
+  calls its host inside a run is refused before any post: "The host's
+  modules"). The addon adds no test
   hook (no allocator that fails on demand), so these paths are code only
   (`ta_napi_turn_error` in `src/loop.c`, `ta_napi_typed` in
   `src/methods.c`).
 - **The README says** chart code is trusted (a `vm` context is not a
-  security boundary; untrusted charts belong on quickjs), that a pending
+  security boundary; untrusted charts belong on quickjs), that
+  `datamodels` is the sandbox's boundary (`ecmascript` alone unless it
+  names `node`), that a module runs inside the host's run and may not
+  call its host, asynchronous work belonging to services and I/O
+  processors, that state which must survive belongs in `<data>`, that a pending
   deadline keeps the process alive while the host is open (bindings.md,
   section 11), that a handler's error ends the process by default, and
   that `using` needs a runtime that parses it (bun 1.4 does, node 22 does
-  not); and (decided 2026-10-17, l-coord-decisions; 2026-11-19) that a
-  chart-level script's functions are the chart's helpers, a script's
-  top-level `var` a variable of the session and its top-level `let`,
-  `const` or `class` refused, that the charts of a host share the builtins
+  not); and (ADR 0022) that a `"node"` chart's script is a function
+  body, its declarations its run's own and a session's state its
+  `<data>`, that the charts of a host share the builtins
   of its shared context; and its services guide (`docs/guide/services.md`) that a
   service handler returns the service or a promise of it, with the
   pattern of a service whose methods await its own start.
   Tests: `test/rules.test.mjs: 'the README says what no test can
-  show: charts are trusted, deadlines keep a process alive, errors end
-  it, using'` and `'the services guide says a handler returns the
+  show: charts are trusted, datamodels the sandbox boundary, modules
+  inside the run, state in <data>, deadlines keep a process alive,
+  errors end it, using'` and `'the services guide says a handler returns the
   service, or a promise of it'`; `test/liveness.test.mjs: 'a pending deadline keeps the
   process alive until it comes'` and `'close() lets a process with a
   pending deadline exit'`; `test/loop.test.mjs: 'a handler's error, with
   no idle() waiting, is thrown from the turn's callback; the host goes
   on'`.
+
+## Reading a snapshot
+
+**`readSnapshot(bytes) → Snapshot`** reads a pack of this build without
+a host, over core's snapshot reader
+(`tinyactors-core/docs/snapshot-requests.md`). The addon's
+`src/snapshot.c` makes the reader in one `Buffer` of its size
+(`ta_host_snapshot_reader_size`, `_open`: the pack copied and each live
+segment's region read into it), kept under the instance's `snapshot`
+symbol, never handed out, and gone with the object (no finalizer, no
+allocator call); its one method, `request(method, params)`, is
+`ta_host_snapshot_reader_request`, the message, the reply and the
+request's working memory in the environment's arena, a mark per call. The
+wasm package's reader is the same over its module's `wasm/src/snapshot.c`
+(the reader's block from the environment's allocator, freed when the
+reader is collected). The convenience layer's `Snapshot`, shared by both
+packages, mirrors core's readers over `request` (`actors`, `actor`,
+`configuration`, `mailbox`, `timers`, `stats`, `charts`, `traceKept`,
+`traces`), ids and times as bigints, and keeps `request` for the rest
+(the MCP server's snapshot tools). Test: `test/read-snapshot.test.mjs`,
+run against both packages.
+
+## The MCP server (`mcp/`)
+
+`@tinyactors/mcp` is a package of its own, beside this one and opt-in: an
+MCP server for an agent that inspects running hosts, sends to them, reads
+their spans and logs, takes snapshots, and rehearses and deploys chart
+versions (`mcp/README.md`). It is JavaScript over this package's public
+exports and `@modelcontextprotocol/sdk` only, never the addon or
+`lib/direct.mjs`, so it adds nothing to the binding: a tap wraps the
+host's handlers at construction, and live tools are typed methods and
+inputs. Its tools are core's catalog (`tinyactors-core/mcp/tools.json`,
+which the build copies beside package.json as `mcp-tools.json`, gitignored,
+and the package ships as `@tinyactors/node/mcp-tools.json`; the pack takes
+it from core, as LICENSE): it lists them, checks their arguments, and
+forwards a `snapshot` tool to `snapshot.request` and a `host` tool to the
+typed method of its request; what it writes itself is the binding
+operations (`tinyactors-core/mcp/README.md`): the tap, copies restored
+from a snapshot with stand-ins for its I/O processors, services and
+transport, compile, deploy, send, ask and terminate. `mise run test` installs its
+dependencies from its lockfile with the pinned pnpm, checks its types
+with tsc and runs its test and the MCP suite (`tinyactors-test/docs/mcp.md`,
+against `mcp/test/fixture.mjs`) under node and bun on both datamodels. It is
+not packed or published yet.
 
 ## What not to build
 
@@ -1081,8 +1136,9 @@ file.
 - No subscription; `DONE` and `ERROR` reach the application only as an
   actor's end (`onDone`, `onError`, `actor.done`).
 - No defaults, limits, methods, events or messages of our own (the
-  exceptions, the maintainer's: a host that names no datamodel gets the
-  native one; and step 8.6's, as the Python binding's: the reserved system
+  exceptions: a host that names no datamodel registers `ecmascript`
+  alone, the sandbox, never the runtime's (ADR 0022); and step 8.6's, as
+  the Python binding's: the reserved system
   `tinyactors-ask` of `actor.ask`, the `Spawner`'s `spawned` answer, and
   the resident trim's sweep of 1024 sessions at a time); nothing C
   does done again in JavaScript (bindings.md section 2); no JavaScript
@@ -1102,7 +1158,12 @@ manages its development dependencies; the C toolchain is the root's.
   compiles against it with `Toolchain::Target` (root
   `mise/lib/toolchain.rb`; never a compiler from `PATH`, never `$CC`).
   `Target#plugin` links a loadable module, and `Toolchain::ObjectFormat`
-  already allows a Node-API addon's undefined `napi_*`.
+  already allows a Node-API addon's undefined `napi_*`. The build also
+  compiles one source file of core's, `tools/layout/layout.c`, against
+  the same amalgamation into `build/ta-layout` (`Target#program`, with
+  the core objects the addon links but quickjs): the region
+  `ta_system_layout` carves for an image and a config, which the memory
+  example's test checks its core columns with.
 - `mise run lint`: the rules' tests, the rules over `src/` and `lib/`, the adapters'
   lint (`mise run //tinyactors-test:lint -- conform.mjs`: the adapter
   imports only `@tinyactors/node` and `node:` built-ins),
@@ -1114,23 +1175,21 @@ manages its development dependencies; the C toolchain is the root's.
   acronyms.
 - `mise run conform [-- runner options]`: the suite against
   `conform.mjs`, with `--kind binding`, under node and under bun, each on
-  the native datamodel and on quickjs (both must pass); `-- --milestone
+  the driver's `"node"` (the runtime datamodel, `ecmascript` beside it
+  for the portable charts, the charts converted by
+  `tinyactors-test/suites/w3c/confNode.xsl`) and on `"quickjs"` (both
+  must pass); `-- --milestone
   <M>` runs one of the suite's sets (`tinyactors-test/suites/milestones.txt`).
 - `mise run test`: lint, build, both runtimes, and the suite's set named
   by `MILESTONE` in `mise/napi.rb` once the adapter exists. Its `#MISE
   sources` list this project's files, core's and the suite's. An
   exhaustive test goes behind `--full` (root `AGENTS.md`).
-- `mise run measure [--actors N]`: bytes per actor at a population of
-  one chart (`tools/measure.mjs`), resident and idle and after one event
-  each, on both datamodels under both runtimes, each in a process of its
-  own, with the machine's signature; it writes `build/measure.json`. A
-  measurement, not a test: `mise run test` does not run it.
 - `mise run stress [--actors N] [--resident R] [--events E]`: the
   hibernation gate (`tools/stress.mjs`): N actors of a counter, at most R
   resident, the rest in the runtime's SQLite (`node:sqlite` under node,
   `bun:sqlite` under bun), E events to actors drawn at random, a sample's
   counts checked, on both datamodels under both runtimes. `mise run test`
-  runs 20,000 actors with 100 resident; `mise run test --full` two million
+  runs 20,000 actors with 100 resident; `mise run test --full` 200,000
   with 1000.
 - `mise run migration [--actors N] [--resident R] [--events E]`: the
   migration gate (`tools/migration.mjs`): the same population of a
@@ -1152,14 +1211,14 @@ manages its development dependencies; the C toolchain is the root's.
   snapshot, which the copy starts again on a stand-in that declines each
   payment while the live host's real service is never stopped. `mise run
   test` runs it at `stress`'s sizes and with 5,000 actors all resident;
-  `--full` two million with 1000 and 100,000 all resident.
+  `--full` 200,000 with 1000 and 20,000 all resident.
 - `mise run services [--actors N] [--events E]`: the services gate
   (`tools/services.mjs`): N actors each invoking a counter service the
   application runs, E round trips to actors drawn at random, then a third
   done with done data, a third cancelled (stopped), the rest kept; every
   pong, done datum, stop and collected service checked, on both
   datamodels under both runtimes. `mise run test` runs 10,000 actors and
-  50,000 round trips; `--full` 200,000 and 1,000,000.
+  50,000 round trips; `--full` 50,000 and 250,000.
 - `mise run scale [--actors N] [--resident-actors R]`: the scaling gate
   (`tools/scale.mjs`) against accidentally quadratic work: every
   operation of the API timed on a host of N actors and on one of 2N, each
@@ -1175,7 +1234,7 @@ manages its development dependencies; the C toolchain is the root's.
   `KNOWN` grows because of core and names its request to core, reported
   as failing and not failing the task. `mise run test` runs it as
   `test/scale.test.mjs` at 20,000 and 40,000 actors (all resident: 40,000 and 80,000; samples of 20 ms,
-  four attempts); `--full` and `mise run scale` at two and four million.
+  four attempts); `--full` at 200,000 and 400,000, `mise run scale` at two and four million.
   Its numbers are in README.md, "Scale".
 - `mise run examples [name...]`: the example applications
   (`examples/<name>/`, each a README, a `main.mjs` and a `test.mjs`
@@ -1230,8 +1289,10 @@ manages its development dependencies; the C toolchain is the root's.
   smoke-tested from fresh projects: `tools/smoke-wasm.mjs` (with
   `tools/smoke-wasm-check.mjs`) under node and bun through both entries,
   and `tools/smoke-wasm-browser.mjs`, the npm project served to Chromium
-  under the guide's policy, a page importing by the package's name
-  through an import map and a module Worker by path.
+  under the guide's policy and under one without `'unsafe-eval'` (a
+  runtime chart refused at `addImage`, a portable chart with modules
+  run), a page importing by the package's name through an import map and
+  a module Worker by path.
 - `mise run status`: where the work stands after a cloud container was
   rebuilt (the agents running in it stop; git, `docs/plan.xml` and
   `docs/log.xml` survive): the checkout against `main`, the uncommitted
@@ -1305,6 +1366,8 @@ ROADMAP.md           the work in progress: plan, progress, how it runs, requests
 index.mjs, index.d.ts   the package: both layers' exports; the types
 lib/direct.mjs       the direct layer: loads the platform's .node and re-exports it
 lib/convenience.mjs  the convenience layer: JavaScript over lib/direct.mjs only
+mcp/                 @tinyactors/mcp, opt-in: an MCP server over the public API and the MCP SDK (its own package.json,
+                     lockfile, README, types and test)
 docs/api-map.md      each API item → ta_* function, method or effect (checked)
 docs/values.md       the JavaScript side of the value table
 src/                 addon.h, module.c, host.c, loop.c, effects.c, methods.c, values.c,
@@ -1312,7 +1375,6 @@ src/                 addon.h, module.c, host.c, loop.c, effects.c, methods.c, va
 conform.mjs          the suite's adapter, over the public API only
 test/                what the suite cannot see: liveness, workers, GC, refusals
 tools/lint/          rules/, tests/, utils/ (ast-grep)
-tools/measure.mjs    bytes per actor, node and bun, native and quickjs (mise run measure)
 tools/stress.mjs     hibernation under load, the rest in SQLite (mise run stress)
 tools/migration.mjs  live migration under load, the rest in SQLite (mise run migration)
 tools/snapshot.mjs   a deploy rehearsed on a restored copy of a live host (mise run snapshot)
@@ -1322,7 +1384,7 @@ tools/store.mjs      what the gates share: the SQLite store, a seeded generator
 tools/parity.mjs     the parity check: both packages' shapes (tools/shape.mjs) compared, and each against index.d.ts
 mise/napi.rb         what the tasks share
 mise/pack.rb         the packages: the release build per target, its checks, npm pack, the smoke tests
-mise/tasks/          build, test, conform, lint, measure, stress, migration, snapshot, services, scale, pack (and pack:wasm), wasm:*, release
+mise/tasks/          build, test, conform, lint, stress, migration, snapshot, services, scale, pack (and pack:wasm), wasm:*, release
 tools/smoke.mjs      the packages' smoke test, run where they are installed
 tools/smoke-wasm*.mjs  @tinyactors/wasm's: node and bun, and Chromium (a page, a module Worker)
 examples/            applications over the package, each with a README and a test (mise run examples);
@@ -1338,6 +1400,7 @@ examples/            applications over the package, each with a README and a tes
                      inventory-sync/: a warehouse and a storefront as two systems over a socket, compensation, idempotent requests
                      job-scheduler/: recurring and one-shot jobs on the real clock, retries, deadlines, drift, a graceful shutdown
                      elevator-control/: a bank of cars, parallel regions, In(), deep history, invoked door controllers, generated scenarios
+                     memory/: what an actor, a message, a delayed send and a hibernated actor cost, part by part
                      remote-python/: a Python host and a Node host over a socket (mise run remote-python)
-build/               core's amalgamation and the addon (not in git)
+build/               core's amalgamation, the addon and ta-layout (not in git)
 ```

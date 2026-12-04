@@ -4,11 +4,12 @@
 // terminations; with the memory it took beside it (resident and the
 // engine's heap per actor, and for @tinyactors/wasm its linear memory).
 // `node tools/perevent.mjs --chart null|fit [--actors N] [--rounds R]
-// [--datamodel native|quickjs]` (the host's datamodel, for `fit`);
+// [--datamodel node|ecmascript]` (the host's datamodel, for `fit`);
 // the package is the one `@tinyactors/node` resolves to (the export
 // condition `tinyactors-wasm` picks @tinyactors/wasm). `fit` is
 // tinyactors-cpython/tools/charts/fit.ecmascript.scxml (a cond and an
-// assign per event: the native datamodel's work); `null` the same shape on
+// assign per event, on the host's datamodel: `node` declares the chart
+// `node`); `null` the same shape on
 // the null datamodel (a transition per event, no evaluation), which both
 // packages run, so it compares the binding and core alone. `mise run
 // perevent` runs both packages under both runtimes, alternating, and
@@ -32,7 +33,7 @@ const option = (name, fallback) => {
 const N = Number(option('actors', 10000));
 const ROUNDS = Number(option('rounds', 30));
 const CHART_NAME = option('chart', 'null');
-const DATAMODEL = option('datamodel', 'native');
+const DATAMODEL = option('datamodel', 'node');
 const wasm = process.env.TA_NAPI_PACKAGE === 'wasm';
 
 const CHARTS = {
@@ -46,7 +47,7 @@ async function chartText() {
   if (CHART_NAME !== 'fit') return CHARTS.null;
   const fs = process.getBuiltinModule('node:fs');
   const text = fs.readFileSync(new URL('../../tinyactors-cpython/tools/charts/fit.ecmascript.scxml', import.meta.url), 'utf8');
-  return text.replace('count &lt; 100', 'count &lt; 1000000');
+  return text.replace('count &lt; 100', 'count &lt; 1000000').replaceAll('datamodel="ecmascript"', `datamodel="${DATAMODEL}"`);
 }
 
 async function collector() {
@@ -73,7 +74,7 @@ function heap() {
 }
 
 const gc = await collector();
-const host = new Host([], { system: 'm', config: { system: { maxActors: 2 * N + 16, maxEvents: N + 4096, tracing: false } }, datamodel: DATAMODEL });
+const host = new Host([], { system: 'm', config: { system: { maxActors: 2 * N + 16, maxEvents: N + 4096, tracing: false } }, datamodels: { [DATAMODEL]: {} } });
 const compiled = compileCharts([{ name: 'fit.scxml', text: await chartText() }]);
 host.addImage(compiled.image);
 compiled.close();
@@ -128,6 +129,6 @@ console.log(JSON.stringify({
   hibernated, blobBytesPerActor: Math.round(blobBytes / Math.max(hibernated, 1)),
   residentHibernatedBytesPerActor: Math.round(per('rss', asleep)), heapHibernatedBytesPerActor: Math.round(per('heap', asleep)),
   linearHibernatedBytes: wasm ? asleep.linear : undefined,
-  quickjsHeapBytesPerActor: DATAMODEL === 'quickjs' ? Math.round(per('quickjs')) : undefined,
-  quickjsHeapAfterEventsBytesPerActor: DATAMODEL === 'quickjs' ? Math.round(per('quickjs', resident)) : undefined,
+  quickjsHeapBytesPerActor: DATAMODEL === 'ecmascript' ? Math.round(per('quickjs')) : undefined,
+  quickjsHeapAfterEventsBytesPerActor: DATAMODEL === 'ecmascript' ? Math.round(per('quickjs', resident)) : undefined,
 }));

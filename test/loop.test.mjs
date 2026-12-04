@@ -344,7 +344,7 @@ test('a handler\'s error, with no idle() waiting, is thrown from the turn\'s cal
       { name: 'ender.scxml', text: ${JSON.stringify(ENDER)} },
     ];
     const compiled = m.compileCharts(charts);
-    const host = new m.Host([], { system: 't', datamodel: process.env.TA_NAPI_DATAMODEL ?? 'native', log: (entry) => { throw new Error('from ' + entry.label); } });
+    const host = new m.Host([], { system: 't', datamodels: { [process.env.TA_NAPI_DATAMODEL ?? 'node']: {} }, log: (entry) => { throw new Error('from ' + entry.label); } });
     host.addImage(compiled.image);
     compiled.close();
     host.spawn(host.chart('logger'));

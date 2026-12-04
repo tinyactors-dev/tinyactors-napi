@@ -1,15 +1,16 @@
-// Charts the tests share, on the ECMAScript datamodel the test task names
+// Charts the tests share, on the datamodel the test task names
 // (TA_NAPI_DATAMODEL, or a page's runner: test/runtime.mjs; each file runs
-// once on "native" and once on "quickjs"; "native", the default, when run
-// on its own), and the helpers that make a host run them. Actors are
+// once on "node", the application's engine, and once on "ecmascript",
+// QuickJS; "node" when run on its own): each chart declares it and each
+// host registers it alone, and the helpers that make a host run them. Actors are
 // observed with what the inputs give: an actor that reaches a final state
 // ends, so host.actor stops finding it (named() below).
 import { compileCharts, Host, StaleError, TinyactorsError } from '@tinyactors/node';
 import { datamodel, macrotask, wasm } from './runtime.mjs';
 
 export const DATAMODEL = datamodel;
-/** The Host options that name the datamodel under test. */
-export const ENGINE = { datamodel: DATAMODEL };
+/** The Host options that register the datamodel under test, alone. */
+export const ENGINE = { datamodels: { [DATAMODEL]: {} } };
 /** The Host options that name the system. */
 export const CONFIG = { system: 't' };
 /** The label a snapshot of the package under test holds: each package
@@ -17,7 +18,7 @@ export const CONFIG = { system: 't' };
 export const LABEL = wasm ? 'tinyactors-wasm' : 'tinyactors-napi';
 
 /** An SCXML document `name` whose body is `body`. */
-export function scxml(name, body, { datamodel = 'ecmascript', initial = 's' } = {}) {
+export function scxml(name, body, { datamodel = DATAMODEL, initial = 's' } = {}) {
   return `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="${datamodel}" name="${name}" initial="${initial}">\n${body}\n</scxml>`;
 }
 

@@ -3,9 +3,9 @@
 //   node main.mjs                       a narrated morning: calls, a car
 //                                       taken out for maintenance mid-trip,
 //                                       an overload, a fire drill
-//   node main.mjs --scenarios 1000      that many generated scenarios on
-//     [--datamodel native|quickjs|both]   each datamodel, every invariant
-//     [--seed 1]                          checked, with counts and timing
+//   node main.mjs --scenarios 1000      that many generated scenarios,
+//     [--seed 1]                          every invariant checked, with
+//                                         counts and timing
 import { parseArgs } from 'node:util';
 import { SimulatedClock } from '@tinyactors/node';
 import { Building } from './building.mjs';
@@ -25,10 +25,10 @@ export async function runUntil(building, clock, until) {
 }
 
 /** The narrated morning. Returns the monitor, whose violations must be none. */
-export async function demo({ print = console.log, datamodel } = {}) {
+export async function demo({ print = console.log } = {}) {
   const clock = new SimulatedClock();
   const seconds = () => (clock.now / 1000).toFixed(1).padStart(6);
-  const building = new Building({ clock, datamodel, trace: (line) => print(`${seconds()}s ${line.slice(line.indexOf(' ') + 1)}`) });
+  const building = new Building({ clock, trace: (line) => print(`${seconds()}s ${line.slice(line.indexOf(' ') + 1)}`) });
   const say = (text) => print(`${seconds()}s -- ${text}`);
   const script = [
     [0, 'a call at floor 7', () => building.hallCall(7)],
@@ -57,35 +57,28 @@ export async function demo({ print = console.log, datamodel } = {}) {
   }
 }
 
-/** Plays `count` generated scenarios from `seed` on each datamodel and prints what they did. */
-export async function scenarios({ count, seed = 1, datamodels = ['native', 'quickjs'], print = console.log }) {
+/** Plays `count` generated scenarios from `seed` and prints what they did. */
+export async function scenarios({ count, seed = 1, print = console.log }) {
   const seeds = Array.from({ length: count }, (_, i) => seed + i);
-  const results = [];
-  for (const datamodel of datamodels) {
-    const r = await playAll(seeds, { datamodel });
-    results.push({ datamodel, ...r });
-    print(`${datamodel}: ${r.scenarios} scenarios: ${r.inputs} inputs, ${r.macrosteps} macrosteps (one per event an actor handled), `
-      + `${r.reports} reports, ${r.doors} door controllers invoked, ${r.steps} clock steps, in ${(r.ms / 1000).toFixed(2)} s `
-      + `(${Math.round(r.macrosteps / (r.ms / 1000))} macrosteps/s); `
-      + `${r.served} calls served, ${r.reassigned} reassigned, the longest wait ${(r.longestWait / 1000).toFixed(1)} s; `
-      + `${r.maintenanceChecks} maintenance resumes and ${r.fireChecks} fire recalls checked; `
-      + `${r.communicationErrors} error.communication; `
-      + `${r.violations.length} violations`);
-    for (const v of r.violations.slice(0, 10)) print(`  ${JSON.stringify(v)}`);
-  }
-  return results;
+  const r = await playAll(seeds);
+  print(`${r.scenarios} scenarios: ${r.inputs} inputs, ${r.macrosteps} macrosteps (one per event an actor handled), `
+    + `${r.reports} reports, ${r.doors} door controllers invoked, ${r.steps} clock steps, in ${(r.ms / 1000).toFixed(2)} s `
+    + `(${Math.round(r.macrosteps / (r.ms / 1000))} macrosteps/s); `
+    + `${r.served} calls served, ${r.reassigned} reassigned, the longest wait ${(r.longestWait / 1000).toFixed(1)} s; `
+    + `${r.maintenanceChecks} maintenance resumes and ${r.fireChecks} fire recalls checked; `
+    + `${r.communicationErrors} error.communication; `
+    + `${r.violations.length} violations`);
+  for (const v of r.violations.slice(0, 10)) print(`  ${JSON.stringify(v)}`);
+  return r;
 }
 
 if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
-  const { values } = parseArgs({ options: { scenarios: { type: 'string' }, datamodel: { type: 'string', default: 'both' }, seed: { type: 'string', default: '1' } } });
-  const datamodels = values.datamodel === 'both' ? ['native', 'quickjs'] : [values.datamodel];
+  const { values } = parseArgs({ options: { scenarios: { type: 'string' }, seed: { type: 'string', default: '1' } } });
   if (values.scenarios) {
-    const results = await scenarios({ count: Number(values.scenarios), seed: Number(values.seed), datamodels });
-    process.exitCode = results.some((r) => r.violations.length > 0) ? 1 : 0;
+    const r = await scenarios({ count: Number(values.scenarios), seed: Number(values.seed) });
+    process.exitCode = r.violations.length > 0 ? 1 : 0;
   } else {
-    for (const datamodel of datamodels.slice(0, 1)) {
-      const monitor = await demo({ datamodel });
-      process.exitCode = monitor.violations.length > 0 ? 1 : 0;
-    }
+    const monitor = await demo();
+    process.exitCode = monitor.violations.length > 0 ? 1 : 0;
   }
 }

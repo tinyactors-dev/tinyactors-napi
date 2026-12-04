@@ -88,8 +88,8 @@ typedef struct ta_napi_instance {
     napi_ref keys;
     napi_ref turn;
     napi_ref compiled;
+    napi_ref snapshot; /* the class Snapshot (snapshot.c), made only by readSnapshot */
     napi_ref compile_error;
-    napi_ref checker; /* compile.c's syntax check of a chart's ECMAScript: vm.Script, made on first use */
     napi_ref resolve_error;
     napi_ref address;
     napi_ref send, entry, migrated;
@@ -97,7 +97,12 @@ typedef struct ta_napi_instance {
     napi_ref invocation, crashed, started, start_failed;
     napi_ref settled, settled_rejected;
     napi_ref vm, realm, realms, in, stringify, application;
+    napi_ref scope; /* the function a host's modules call for the evaluating session's scope (realms.c) */
     struct ta_napi_native *evaluating;
+    /* the session whose entry of `evaluating` runs now (0: an entry over no
+     * session): a module's function reads its scope, and its host refuses
+     * the module's calls (TA_ERROR_STATE) */
+    uint64_t session;
     struct ta_napi_restoring *restoring;
     /* why the native datamodel's last entry failed (its vtable's failure):
      * the exception's text, set where it is cleared, forgotten when the
@@ -118,6 +123,27 @@ ta_napi_instance *ta_napi_instance_of(napi_env env);
  * finalizer frees through it whatever the instance's state at the
  * environment's teardown. */
 ta_allocator ta_napi_allocator(napi_env env);
+
+/* The binding's own blocks of a host, counted: its tables, its arenas and
+ * the native datamodel's kept writer, which a host allocates through
+ * ta_napi_counted_allocator over `given` (the host's own block and core's
+ * blocks go through `given` uncounted). Plain integers on the host's
+ * thread; the allocator is called at growth and close, never per event.
+ * The binding's tests read them (the addon's bindingMemory, which
+ * lib/direct.mjs does not export: no public API).
+ *
+ *   given   the allocator the host's blocks come from (ta_napi_allocator);
+ *   bytes   what the binding holds through it now;
+ *   peak    the most it held at once;
+ *   blocks  the blocks it has allocated since the host was made. */
+typedef struct ta_napi_counted {
+    ta_allocator given;
+    uint64_t bytes, peak, blocks;
+} ta_napi_counted;
+
+/* An allocator over `counted->given` that counts in `counted`, which must
+ * outlive it (a host's: its own block). */
+ta_allocator ta_napi_counted_allocator(ta_napi_counted *counted);
 
 /* What an arena keeps between calls (AGENTS.md, "The binding's memory"):
  * a release to a mark that empties it (the outermost call's: nothing
@@ -356,11 +382,13 @@ typedef struct ta_napi_native {
     bool freeing;
 } ta_napi_native;
 
-/* The datamodels a host can hold: one of the two "ecmascript" ones
- * (AGENTS.md, "The native "ecmascript" datamodel"). */
+/* The datamodels a host can register (options.datamodels): "ecmascript",
+ * QuickJS, the sandbox for portable charts; and "node", the application's
+ * own engine (AGENTS.md, "The "node" datamodel"). */
 typedef enum ta_napi_datamodel_kind {
-    TA_NAPI_DATAMODEL_NATIVE = 0,
-    TA_NAPI_DATAMODEL_QUICKJS = 1,
+    TA_NAPI_DATAMODEL_ECMASCRIPT = 0,
+    TA_NAPI_DATAMODEL_NODE = 1,
+    TA_NAPI_DATAMODEL_KINDS = 2
 } ta_napi_datamodel_kind;
 
 /* One Host, wrapped by its JavaScript object (napi_wrap, type-tagged).
@@ -371,10 +399,18 @@ typedef enum ta_napi_datamodel_kind {
  *   env         the environment that made it: every call checks it;
  *   self        a weak reference to the wrapper, whose own property under
  *               the instance's `handlers` symbol holds the handlers;
- *   allocator   ta_napi_allocator(env), the context of every block;
+ *   counted     the binding's own blocks, counted, over
+ *               ta_napi_allocator(env), which core's host and this struct
+ *               use (counted.given);
+ *   allocator   ta_napi_counted_allocator(&counted): the tables, the
+ *               arenas and the datamodel's writer grow through it;
  *   host        core's host; NULL once freed (`closed`);
- *   datamodels  the environment's one datamodel (core reads the list for
- *               the host's life);
+ *   datamodels  the datamodels the host registered, in the order
+ *               options.datamodels gives them (core reads the list for the
+ *               host's life; an effect's DATAMODEL is an index into it);
+ *               `kinds` the kind at each index, `datamodel_count` how many;
+ *   quickjs     the "ecmascript" datamodel, NULL when it is not registered;
+ *   native      the "node" datamodel's state (registered or not);
  *   arena       the scratch of the host's calls, a mark per call;
  *   depth       calls of the Host on the stack (ta_napi_enter, _leave);
  *   turning     a turn is running: close() waits for its end;
@@ -417,11 +453,13 @@ typedef struct ta_napi_host {
     napi_env env;
     ta_napi_native native;
     napi_ref self;
+    ta_napi_counted counted;
     ta_allocator allocator;
     ta_host *host;
-    ta_napi_datamodel_kind datamodel;
     ta_datamodel_ecmascript *quickjs;
-    ta_datamodel_binding datamodels[1];
+    ta_datamodel_binding datamodels[TA_NAPI_DATAMODEL_KINDS];
+    ta_napi_datamodel_kind kinds[TA_NAPI_DATAMODEL_KINDS];
+    uint32_t datamodel_count;
     ta_growable_arena arena;
     ta_allocator arena_allocator;
     ta_table charts, sessions, payloads, loops, pending;
@@ -478,11 +516,16 @@ typedef struct ta_napi_payload_for {
     uint64_t session;
     ta_host_chart_ref chart;
     napi_value value;
-    ta_payload payload; /* out */
+    ta_payload payload;  /* out */
+    uint32_t datamodel;  /* out: the payload's datamodel, its index in host->datamodels */
 } ta_napi_payload_for;
 bool ta_napi_host_payload(napi_env env, ta_napi_host *host, ta_napi_payload_for *target);
-/* A payload the host refused, released: it is still ours. */
-void ta_napi_host_payload_release(ta_napi_host *host, ta_payload payload);
+/* A payload the host refused, released by its datamodel (an index in
+ * host->datamodels): it is still ours. */
+void ta_napi_host_payload_release(ta_napi_host *host, ta_payload payload, uint32_t datamodel);
+/* The index of `kind` in host->datamodels; TA_NIL when the host did not
+ * register it. */
+uint32_t ta_napi_datamodel_index(const ta_napi_host *host, ta_napi_datamodel_kind kind);
 
 /* Defines the class Host on `exports`. */
 napi_status ta_napi_host_define(napi_env env, napi_value exports);
@@ -502,9 +545,14 @@ napi_value ta_napi_native_value(ta_napi_native *native, ta_payload payload);
 napi_value ta_napi_native_exported(ta_napi_native *native, ta_payload payload);
 /* The kit of the realm's script run in the application's realm, made once
  * per environment: what it makes is the application's (instanceof Array
- * holds there), and the compile call asks it what a script declares. NULL
+ * holds there). NULL
  * with an exception pending. */
 napi_value ta_napi_realm_application(napi_env env);
+/* The host's modules (options.modules) checked by the application's kit
+ * (`checked`: frozen, each function synchronous) and installed in the
+ * shared context, so every chart's scopes see them: the checked modules,
+ * which the host keeps, or NULL with an exception pending. */
+napi_value ta_napi_realm_modules(ta_napi_native *native, napi_value given);
 /* The drops let go: after the outer call into core returns. */
 void ta_napi_native_flush(ta_napi_native *native);
 /* After ta_host_free: the datamodel's own references and output, with
@@ -570,6 +618,9 @@ napi_status ta_napi_http_define(napi_env env, napi_value exports);
 /* compileCharts, compileSystem, CompileError and ResolveError on
  * `exports`; the class of a compile result in the instance. */
 napi_status ta_napi_compile_define(napi_env env, napi_value exports);
+
+/* ---- snapshot.c: readSnapshot and the Snapshot class --------------------------- */
+napi_status ta_napi_snapshot_define(napi_env env, napi_value exports);
 
 /* ---- loop.c: the loop (AGENTS.md, "The loop") ----------------------------- */
 

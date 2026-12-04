@@ -2,10 +2,11 @@
 // platform's own chart, and whose customers upload alert rules that the
 // platform runs for them, untrusted, in the quickjs sandbox.
 //
-// - The fleet is one host on the native datamodel: charts/device.scxml is
-//   the platform's code, trusted. Each device's telemetry goes to the
-//   `urn:iot:telemetry` I/O processor, which routes a reading to the rules
-//   of the device's customer.
+// - The fleet is one host of portable charts: charts/device.scxml is the
+//   platform's code, trusted, its logic its own, on QuickJS, the host's
+//   default. Each device's telemetry goes to the `urn:iot:telemetry` I/O
+//   processor, which routes a reading to the rules of the device's
+//   customer.
 // - Each rule is a host of its own on quickjs, with `maxOps` and
 //   `memoryLimit`: one sandbox per rule. The engine's memory limit is the
 //   whole engine's, every actor of the host together, so a rule that hoards
@@ -63,7 +64,7 @@ export class Platform {
    * @param {number} [options.maxUploadBytes] the largest chart a customer may upload
    * @param {number} [options.maxLogs] `<log>` lines a rule may send to its customer
    */
-  constructor({ clock, sandbox = SANDBOX, maxErrors = 3, fuelBudget = 700, fuelWindow = 10, maxUploadBytes = 64 * 1024, maxLogs = 20 } = {}) {
+  constructor({ clock, sandbox = SANDBOX, maxErrors = 3, fuelBudget = 2000, fuelWindow = 10, maxUploadBytes = 64 * 1024, maxLogs = 20 } = {}) {
     Object.assign(this, { clock, sandbox, maxErrors, fuelBudget, fuelWindow, maxUploadBytes, maxLogs });
     /** customer id -> { id, inbox: report[], rules: Map<rule id, rule> } */
     this.customers = new Map();
@@ -144,8 +145,10 @@ export class Platform {
     if (owner.rules.has(id)) return this.#refuse(owner, id, [`a rule named ${id} exists`]);
     let compiled;
     try {
-      // no resolver: a `src` is a compile error; warningsAsErrors: a syntax
-      // error in the chart's JavaScript, which compileCharts parses, too
+      // no resolver: a `src` is a compile error; warningsAsErrors: the
+      // compiler's warnings too. The chart's JavaScript is the sandbox's:
+      // an expression that does not parse is its evaluation's
+      // error.execution, reported to the customer as any other.
       compiled = compileCharts([{ name: file, text }], { warningsAsErrors: true });
     } catch (error) {
       if (!(error instanceof CompileError)) throw error;
@@ -164,8 +167,7 @@ export class Platform {
     rule.host = new Host(compiled, {
         system: `rule-${owner.id}-${id}`,
         clock: this.clock,
-        datamodel: 'quickjs',
-        quickjs: this.sandbox,
+        datamodels: { ecmascript: this.sandbox },
         ioProcessors: {
           // the customer's alert channel; whatever `target` the rule names,
           // the alert goes to its own customer

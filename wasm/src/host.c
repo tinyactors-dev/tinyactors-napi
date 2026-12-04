@@ -100,12 +100,19 @@ static void ta_web_host_release(ta_web_host *host) {
  * JavaScript. `pack` is set for a restore. */
 typedef struct ta_web_making {
     ta_bytes config;
-    uint32_t id, datamodel;
+    uint32_t id;
+    uint32_t kinds[TA_WEB_DATAMODELS], datamodel_count; /* the datamodels to register, in order */
     ta_buffer error;
     ta_bytes pack;
     uint64_t nonce; /* ta_host_environment's: JavaScript's random bits (a restore ignores it) */
-    ta_datamodel_ecmascript_config quickjs; /* the sandbox's limits, with TA_WEB_DATAMODEL_QUICKJS */
+    ta_datamodel_ecmascript_config quickjs; /* the sandbox's limits, when quickjs is registered */
 } ta_web_making;
+
+/* How many datamodels the record's word 3 asks for, at most the kinds
+ * of words 8, 9 and 16. */
+static uint32_t ta_web_datamodel_count(const uint32_t *word) {
+    return word[3] < TA_WEB_DATAMODELS ? word[3] : TA_WEB_DATAMODELS;
+}
 
 /* A byte count of two words as a size_t: a count past wasm32's 4 GiB is
  * no limit the module can reach, so it is the largest one. */
@@ -205,27 +212,35 @@ static ta_web_host *ta_web_host_make(ta_web_env *env, const ta_web_making *makin
     memset(host, 0, sizeof *host);
     host->env = env;
     host->id = making->id;
-    host->datamodel = making->datamodel == TA_WEB_DATAMODEL_NATIVE || making->datamodel == TA_WEB_DATAMODEL_QUICKJS
-                          ? making->datamodel
-                          : TA_WEB_DATAMODEL_NONE;
     host->deadline = UINT64_MAX;
     ta_web_scratch_init(&host->scratch, &(ta_web_scratch_config){&env->allocator, TA_WEB_HOST_ARENA_CAP});
     ta_growable_arena_init(&host->xml, &(ta_growable_arena_config){sizeof(ta_growable_arena_config), 0, 0, &env->allocator});
     ta_web_tables_init(host);
-    host->binding = (ta_datamodel_binding){ta_web_native_vtable(), host};
-    if (host->datamodel == TA_WEB_DATAMODEL_QUICKJS) {
-        host->quickjs = ta_datamodel_ecmascript_new(&making->quickjs);
-        if (host->quickjs == NULL) {
-            record->word[0] = (uint32_t)TA_ERROR_NO_MEMORY;
-            ta_web_host_release(host);
-            env->allocator.free(env->allocator.context, host, sizeof *host);
-            return NULL;
+    for (uint32_t i = 0; i < making->datamodel_count; i++) {
+        uint32_t kind = making->kinds[i];
+        if (kind == TA_WEB_DATAMODEL_QUICKJS && host->quickjs == NULL) {
+            host->quickjs = ta_datamodel_ecmascript_new(&making->quickjs);
+            if (host->quickjs == NULL) {
+                record->word[0] = (uint32_t)TA_ERROR_NO_MEMORY;
+                ta_web_host_release(host);
+                env->allocator.free(env->allocator.context, host, sizeof *host);
+                return NULL;
+            }
+            host->bindings[host->datamodel_count] = ta_datamodel_ecmascript_binding(host->quickjs);
+        } else if (kind == TA_WEB_DATAMODEL_NODE) {
+            host->bindings[host->datamodel_count] = (ta_datamodel_binding){ta_web_native_vtable(), host};
+        } else if (kind == TA_WEB_DATAMODEL_BROWSER) {
+            host->browser = *ta_web_native_vtable();
+            host->browser.name = "browser";
+            host->bindings[host->datamodel_count] = (ta_datamodel_binding){&host->browser, host};
+        } else {
+            continue; /* JavaScript checked the names: nothing else, nothing twice */
         }
-        host->binding = ta_datamodel_ecmascript_binding(host->quickjs);
-        ta_web_quickjs_time(host);
+        host->kinds[host->datamodel_count++] = kind;
     }
-    ta_host_environment environment = {sizeof environment, host->datamodel != TA_WEB_DATAMODEL_NONE ? 1u : 0u,
-                                       &host->binding, env->allocator, NULL, error.pointer != NULL ? &error : NULL,
+    ta_web_quickjs_time(host);
+    ta_host_environment environment = {sizeof environment, host->datamodel_count,
+                                       host->bindings, env->allocator, NULL, error.pointer != NULL ? &error : NULL,
                                        making->nonce};
     ta_web_enter(host);
     struct ta_web_host *outer = env->making;
@@ -254,29 +269,33 @@ static ta_web_host *ta_web_host_make(ta_web_env *env, const ta_web_making *makin
 }
 
 /* A new host. Record: words 0-1 the config's CBOR, 2 JavaScript's id for
- * it, 3 its datamodel (TA_WEB_DATAMODEL_*), 4-5 room for the refused
- * config's error (a pointer and a capacity; 0 for none), 6-7 random bits
- * for the host's identity (ta_host_environment.nonce), 10-15 the quickjs
- * option with TA_WEB_DATAMODEL_QUICKJS (ta_web_quickjs_config). Answers the host,
+ * it, 3 how many datamodels it registers, 8, 9 and 16 their kinds in order
+ * (TA_WEB_DATAMODEL_*), 4-5 room for the refused config's error (a
+ * pointer and a capacity; 0 for none), 6-7 random bits for the host's
+ * identity (ta_host_environment.nonce), 10-15 quickjs's limits when it is
+ * registered (ta_web_quickjs_config). Answers the host,
  * or 0; the record's word 0 is the status, word 1 the length of the error
  * written into the room (or the room it needs, beyond its capacity). */
 TA_WEB_EXPORT ta_web_host *ta_web_host_new(ta_web_env *env) {
     const uint32_t *word = env->record.word;
-    ta_web_making making = {ta_web_bytes_at(word, 0), word[2], word[3], {(unsigned char *)(uintptr_t)word[4], word[5], 0}, {NULL, 0},
-                            ta_web_word64(word, 6), ta_web_quickjs_config(word)};
+    ta_web_making making = {ta_web_bytes_at(word, 0), word[2], {word[8], word[9], word[16]}, ta_web_datamodel_count(word),
+                            {(unsigned char *)(uintptr_t)word[4], word[5], 0}, {NULL, 0}, ta_web_word64(word, 6),
+                            ta_web_quickjs_config(word)};
     return ta_web_host_make(env, &making);
 }
 
 /* Host.restore: a new host running a pack of ta_host_snapshot_pack.
- * Record: as ta_web_host_new's (10-15 the quickjs option), and 6-7 the pack (8-aligned: JavaScript
+ * Record: as ta_web_host_new's (3, 8, 9 and 16 the datamodels, 10-15 quickjs's
+ * limits), and 6-7 the pack (8-aligned: JavaScript
  * copies it into the call's arena). Answers the host, or 0; the record:
  * 0 the status, 1 the error's length, 2 whether the pack is another
  * program's, 3-4 the host's time when it was packed, 5-6 its system id,
  * 7-8 its datamodels' state (views of the pack). */
 TA_WEB_EXPORT ta_web_host *ta_web_host_restore(ta_web_env *env) {
     const uint32_t *word = env->record.word;
-    ta_web_making making = {ta_web_bytes_at(word, 0), word[2], word[3], {(unsigned char *)(uintptr_t)word[4], word[5], 0},
-                            ta_web_bytes_at(word, 6), 0, ta_web_quickjs_config(word)};
+    ta_web_making making = {ta_web_bytes_at(word, 0), word[2], {word[8], word[9], word[16]}, ta_web_datamodel_count(word),
+                            {(unsigned char *)(uintptr_t)word[4], word[5], 0}, ta_web_bytes_at(word, 6), 0,
+                            ta_web_quickjs_config(word)};
     if (making.pack.pointer == NULL) making.pack.pointer = (const unsigned char *)""; /* an empty pack: core refuses it */
     return ta_web_host_make(env, &making);
 }
@@ -302,21 +321,23 @@ TA_WEB_EXPORT uint32_t ta_web_host_depth(const ta_web_host *host) { return host-
 TA_WEB_EXPORT double ta_web_host_acks(const ta_web_host *host) { return (double)host->acks; }
 TA_WEB_EXPORT double ta_web_host_ticks_per_second(const ta_web_host *host) { return (double)host->ticks_per_second; }
 TA_WEB_EXPORT uint32_t ta_web_host_encoder(const ta_web_host *host) { return host->encoder; }
-/* The datamodel's binding count for a restore, and the like: which one it holds. */
-TA_WEB_EXPORT uint32_t ta_web_host_datamodel(const ta_web_host *host) { return host->datamodel; }
 
 /* ---- segments and charts ------------------------------------------------------------- */
 
-/* Record: words 0-1 the image's bytes. Answers [status, segment]. */
+/* Record: words 0-1 the image's bytes, 2-3 a room for the host's text
+ * when it refuses a chart (a pointer and a capacity). Answers [status,
+ * segment, the text's length (past the capacity: what it needed)]. */
 TA_WEB_EXPORT int32_t ta_web_host_add_image(ta_web_host *host) {
     ta_web_record *record = &host->env->record;
     ta_bytes image = ta_web_bytes_at(record->word, 0);
+    ta_buffer refusal = {(void *)(uintptr_t)record->word[2], record->word[3], 0};
     uint32_t segment = 0;
     ta_web_enter(host);
-    ta_status status = ta_host_add_image(host->host, image, &segment);
+    ta_status status = ta_host_add_image(host->host, &(ta_host_image_input){image, &refusal}, &segment);
     ta_web_leave(host);
     record->word[0] = (uint32_t)status;
     record->word[1] = segment;
+    record->word[2] = (uint32_t)refusal.length;
     return status;
 }
 
@@ -342,8 +363,9 @@ TA_WEB_EXPORT int32_t ta_web_host_boot(ta_web_host *host, uint32_t segment) {
 /* ---- actors ---------------------------------------------------------------------------- */
 
 /* Record: 0 segment, 1 chart, 2-3 name, 4-5 params (a payload handle, 0:
- * none), 6-7 traceparent. Answers [status, session (2 words)]. The params
- * move to core on success and are released on a refusal. */
+ * none), 6-7 traceparent, 8 the params' datamodel (TA_WEB_DATAMODEL_*).
+ * Answers [status, session (2 words)]. The params move to core on success
+ * and are released on a refusal. */
 TA_WEB_EXPORT int32_t ta_web_host_spawn(ta_web_host *host) {
     ta_web_record *record = &host->env->record;
     ta_spawn spawn = {record->word[0], record->word[1], ta_web_text_at(record->word, 2), ta_web_word64(record->word, 4),
@@ -351,7 +373,7 @@ TA_WEB_EXPORT int32_t ta_web_host_spawn(ta_web_host *host) {
     uint64_t session = 0;
     ta_web_enter(host);
     ta_status status = ta_host_spawn(host->host, &spawn, &session);
-    if (status != TA_OK && spawn.params != 0) ta_web_payload_release(host, spawn.params);
+    if (status != TA_OK) ta_web_payload_refused(host, spawn.params, record->word[8]);
     ta_web_leave(host);
     if (status == TA_OK) ta_web_input(host);
     record->word[0] = (uint32_t)status;
@@ -360,16 +382,18 @@ TA_WEB_EXPORT int32_t ta_web_host_spawn(ta_web_host *host) {
 }
 
 /* An event's words, from `at` (TA_WEB_EVENT_WORDS of them): session (2),
- * flags, token, name (2), sendid (2), origin (2), origintype (2), data (a
- * payload handle, 2), raw (2), traceparent (2), trace_flags. */
-enum { TA_WEB_EVENT_WORDS = 19 };
+ * flags, trace_flags, name (2), sendid (2), origin (2), origintype (2), data
+ * (a payload handle, 2), raw (2), traceparent (2), invocation (2), and
+ * the data's datamodel (TA_WEB_DATAMODEL_*, for its release on a
+ * refusal). */
+enum { TA_WEB_EVENT_WORDS = 21, TA_WEB_EVENT_KIND = 20 };
 static ta_event_in ta_web_event_at(const uint32_t *word) {
     ta_event_in event;
     memset(&event, 0, sizeof event);
     event.size = sizeof event;
     event.session = ta_web_word64(word, 0);
     event.flags = word[2];
-    event.token = word[3];
+    event.trace_flags = word[3];
     event.name = ta_web_text_at(word, 4);
     event.sendid = ta_web_text_at(word, 6);
     event.origin = ta_web_text_at(word, 8);
@@ -377,7 +401,7 @@ static ta_event_in ta_web_event_at(const uint32_t *word) {
     event.data = ta_web_word64(word, 12);
     event.raw = ta_web_text_at(word, 14);
     event.traceparent = ta_web_text_at(word, 16);
-    event.trace_flags = word[18];
+    event.invocation = ta_web_word64(word, 18);
     return event;
 }
 
@@ -388,7 +412,7 @@ TA_WEB_EXPORT int32_t ta_web_host_send(ta_web_host *host) {
     ta_event_in event = ta_web_event_at(record->word);
     ta_web_enter(host);
     ta_status status = ta_host_send(host->host, &event);
-    if (status != TA_OK && event.data != 0) ta_web_payload_release(host, event.data);
+    if (status != TA_OK) ta_web_payload_refused(host, event.data, record->word[TA_WEB_EVENT_KIND]);
     ta_web_leave(host);
     if (status == TA_OK) ta_web_input(host);
     record->word[0] = (uint32_t)status;
@@ -424,7 +448,7 @@ TA_WEB_EXPORT uint32_t ta_web_host_send_many(ta_web_host *host) {
         status = ta_host_send(host->host, &again); /* the refusal's status: the same event, refused again */
         if (status == TA_OK) accepted++;
         for (uint32_t i = accepted; i < count; i++)
-            if (events[i].data != 0) ta_web_payload_release(host, events[i].data);
+            ta_web_payload_refused(host, events[i].data, words[i * TA_WEB_EVENT_WORDS + TA_WEB_EVENT_KIND]);
     }
     ta_web_leave(host);
     if (accepted > 0) ta_web_input(host);
@@ -690,10 +714,12 @@ TA_WEB_EXPORT int32_t ta_web_host_locate(ta_web_host *host, uint32_t low, uint32
     return ta_host_locate(host->host, (uint64_t)low | (uint64_t)high << 32, &location);
 }
 
-/* The chart a value would be a payload for, and whether its datamodel is
- * "ecmascript" (the one that takes data): record 0-1 a session (0: the
- * chart of words 2-3 instead), 2 a segment, 3 a chart. Answers 1 when it
- * takes data, 0 when not, TA_ERROR_STALE for a session that does not
+/* The chart a value would be a payload for, and which datamodel makes
+ * it: record 0-1 a session (0: the chart of words 2-3 instead), 2 a
+ * segment, 3 a chart. Answers TA_WEB_DATAMODEL_QUICKJS for an
+ * "ecmascript" chart, _NODE for a "node" or "browser" one (one table of
+ * payloads), NONE for a chart whose
+ * datamodel takes no data, TA_ERROR_STALE for a session that does not
  * live. */
 TA_WEB_EXPORT int32_t ta_web_host_takes_data(ta_web_host *host) {
     const uint32_t *word = host->env->record.word;
@@ -712,9 +738,13 @@ TA_WEB_EXPORT int32_t ta_web_host_takes_data(ta_web_host *host) {
     ta_host_segment_info segment;
     memset(&segment, 0, sizeof segment);
     segment.size = sizeof segment;
-    if (ta_host_segment_info_get(host->host, chart.segment, &segment) != TA_OK || segment.image == NULL) return 0;
+    if (ta_host_segment_info_get(host->host, chart.segment, &segment) != TA_OK || segment.image == NULL) return TA_WEB_DATAMODEL_NONE;
     ta_string_view datamodel = ta_image_chart_datamodel(segment.image, chart.chart);
-    return datamodel.length == 10 && memcmp(datamodel.pointer, "ecmascript", 10) == 0;
+    if (datamodel.length == 10 && memcmp(datamodel.pointer, "ecmascript", 10) == 0) return TA_WEB_DATAMODEL_QUICKJS;
+    if ((datamodel.length == 4 && memcmp(datamodel.pointer, "node", 4) == 0) ||
+        (datamodel.length == 7 && memcmp(datamodel.pointer, "browser", 7) == 0))
+        return TA_WEB_DATAMODEL_NODE;
+    return TA_WEB_DATAMODEL_NONE;
 }
 
 /* ---- the stop ------------------------------------------------------------------------------ */

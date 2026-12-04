@@ -52,10 +52,30 @@ The rules, each of them a state, a guard or a timer in the charts:
 | [`charts/car.scxml`](charts/car.scxml) | a car: the parallel regions and their guards, the trip, maintenance and its deep history, the fire recall |
 | [`charts/door.scxml`](charts/door.scxml) | a door controller, invoked by the car: cycle, close or hold, with its timers |
 | [`charts/dispatcher.scxml`](charts/dispatcher.scxml) | the dispatcher: assignment, reassignment, waiting calls, the fire alarm |
+| [`modules.mjs`](modules.mjs) | the application's logic the charts call: `car` (a car's calls, its direction) and `dispatch` (the cheapest car for each call) |
 | [`building.mjs`](building.mjs) | the application: the host, the actors, the inputs, and the `Monitor`, the hardware that checks the rules on every report |
 | [`scenarios.mjs`](scenarios.mjs) | a seeded generator of scenarios and the runner that plays them on a `SimulatedClock`, deadline by deadline, checking the invariants |
-| [`main.mjs`](main.mjs) | a narrated morning; `--scenarios N` plays N generated scenarios on both datamodels |
-| [`test.mjs`](test.mjs) | each rule as a case, on both datamodels; the monitor shown to catch two broken charts; generated scenarios |
+| [`main.mjs`](main.mjs) | a narrated morning; `--scenarios N` plays N generated scenarios |
+| [`test.mjs`](test.mjs) | each rule as a case; a car hibernated and woken; the monitor shown to catch two broken charts; generated scenarios |
+
+## Which kind of chart, and why
+
+The car and the dispatcher are **runtime charts** (`datamodel="node"`).
+Their state is their `<data>`: floors, directions, the calls each holds.
+Their logic is the application's: which calls lie ahead of a car, which
+car is cheapest for a hall call. That logic is
+[`modules.mjs`](modules.mjs), given to the host as `modules: { car,
+dispatch }`, and a chart calls it by name (`car.ahead()`,
+`dispatch.plan(floors)`); each function reads the calling actor's
+variables through `this` and writes back those it changes. The functions
+are tested and changed as the application's own code, and the actors hold
+no function, so a car hibernates, migrates and is snapshotted with its
+`<data>` alone.
+
+The door controller is a **portable chart** (`datamodel="ecmascript"`,
+QuickJS): it has no logic but its states and timers, and its values are
+its parameters, so it runs the same in any host. The building's host
+registers both kinds: `datamodels: { node: {}, ecmascript: {} }`.
 
 ## The tinyactors features it uses, and why
 
@@ -93,8 +113,11 @@ The rules, each of them a state, a guard or a timer in the charts:
 - **The typed methods:** `actorState` and `actorContext` for a
   car's active states and variables (the maintenance check),
   `actorGet` for how many door controllers a car runs.
-- **Both datamodels:** every case and every scenario runs on the native
-  datamodel and on quickjs, and a scenario must come out the same on both.
+- **Host modules:** the arithmetic on calls lives in the application,
+  called by the charts by name with the actor as `this`, so no actor
+  keeps a function in its variables, and every car can hibernate
+  (`host.hibernate`, `host.wake`; the test does it to a car at rest).
+- **Two datamodels in one host:** runtime charts invoke a portable one.
 
 ## SCXML's semantics, as the scenarios found them
 
@@ -155,14 +178,14 @@ From `tinyactors-napi`, after `mise run build`:
 
 ```sh
 node examples/elevator-control/main.mjs                     # the narrated morning
-node examples/elevator-control/main.mjs --scenarios 1000    # on both datamodels
-node examples/elevator-control/main.mjs --scenarios 200 --seed 5000 --datamodel quickjs
+node examples/elevator-control/main.mjs --scenarios 1000
+node examples/elevator-control/main.mjs --scenarios 200 --seed 5000
 ```
 
 The morning prints every report with its time: two calls, a car taken out
 for maintenance on its way up whose call goes to another car and which
 resumes its trip when it is back, an overloaded car holding its doors, and
-a fire drill. `--scenarios` prints, per datamodel, the scenarios, inputs,
+a fire drill. `--scenarios` prints the scenarios, inputs,
 reports and clock steps, how long they took, and any rule broken, and
 exits 1 if one was.
 
@@ -171,12 +194,12 @@ exits 1 if one was.
 ```sh
 mise run examples elevator-control         # under node and bun
 node examples/elevator-control/test.mjs
-ELEVATOR_FULL=1 node examples/elevator-control/test.mjs        # 1000 scenarios per datamodel
+ELEVATOR_FULL=1 node examples/elevator-control/test.mjs        # 1000 scenarios
 ELEVATOR_SCENARIOS=200 bun test ./examples/elevator-control/test.mjs
 ```
 
-The default test plays 25 generated scenarios on each datamodel, with
-every case, in about two seconds. `ELEVATOR_FULL=1` plays 1000 on each.
+The default test plays 25 generated scenarios, with every case, in
+about a second. `ELEVATOR_FULL=1` plays 1000.
 
 ## Surprises
 

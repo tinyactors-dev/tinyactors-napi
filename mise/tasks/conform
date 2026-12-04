@@ -1,13 +1,16 @@
 #!/usr/bin/env ruby
-#MISE description="Run the conformance suite against the adapter (conform.mjs) as a binding (--kind binding), under node and bun, on the native datamodel and on quickjs; arguments go to the runner (--suite protocol, ...)"
+#MISE description="Run the conformance suite against the adapter (conform.mjs) as a binding (--kind binding), under node and bun, on the runtime datamodel (node) and on quickjs (the host's ecmascript); arguments go to the runner (--suite protocol, ...)"
 #USAGE arg "[argument]..." var=#true help="options for the runner: --milestone, --suite, --timeout, --skip (tinyactors-test/README.md)"
 # vim:ft=ruby
 
 # The differential run (AGENTS.md, "Tasks"): the same suite on the
-# native "ecmascript" datamodel and on quickjs, and both must pass, under
-# each runtime the package serves. Both datamodels are named "ecmascript",
-# so the adapter's host.create puts only the one asked for in the host
-# (tinyactors-test/docs/driver.md, "The chart language"). The kind is
+# runtime datamodel (the driver's "node") and on quickjs (the host's
+# "ecmascript"), and both must pass, under each runtime the package
+# serves. The adapter's host.create answers the chart language ("node" or
+# "ecmascript"), so the runner converts the suite's charts with
+# confNode.xsl on "node", where the host registers quickjs beside the
+# runtime datamodel for the portable charts (conform.mjs, engine;
+# tinyactors-test/docs/driver.md, "The chart language"). The kind is
 # stated here, by the project that runs the suite, not by the adapter
 # ("Kinds"). The runtimes run by path: the runner is tinyactors-test's
 # task, whose PATH is its own. The adapter reads and writes the driver's
@@ -26,7 +29,7 @@ options = ARGV.reject { |argument| argument == '--' }
 NodeAPI::RUNTIMES.each do |runtime|
   program = NodeAPI.pinned(runtime)
   datamodels = ENV.fetch('TA_NAPI_DATAMODELS', '').split(',')
-  (datamodels.empty? ? NodeAPI::DATAMODELS : datamodels).each do |datamodel|
+  (datamodels.empty? ? NodeAPI::GATE[:datamodels] : datamodels).each do |datamodel|
     puts "conform: #{runtime}, #{datamodel}"
     NodeAPI.run('mise', 'run', '//tinyactors-test:run', '--', '--kind', 'binding', '--datamodel', datamodel, *options,
                 program, NodeAPI::ADAPTER.basename.to_s)

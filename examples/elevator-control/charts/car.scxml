@@ -33,12 +33,16 @@
   The car tells the dispatcher when it enters service and leaves it, where
   it is and which hall calls it served, and reports its motor and modes to
   the building through the I/O processor urn:elevator:hw.
+
+  A runtime chart (datamodel="node"): its state is its <data>, and the
+  arithmetic on its calls is the application's module `car`
+  (modules.mjs), which reads and writes the car through `this`.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="car" initial="service">
+       datamodel="node" name="car" initial="service">
   <datamodel>
-    <!-- Set by spawn's params. -->
-    <data id="car" expr="'car-0'"/>
+    <!-- Set by spawn's params: the car's name and the building. -->
+    <data id="name" expr="'car-0'"/>
     <data id="floors" expr="10"/>
     <data id="travelMs" expr="1500"/>
     <data id="doorMs" expr="1000"/>
@@ -61,40 +65,28 @@
     <data id="reopens" expr="[]"/>
     <!-- The door controller of `cycling` runs: it said door.started. -->
     <data id="doorRunning" expr="false"/>
-    <!-- Helpers, assigned by the script below. -->
-    <data id="ahead"/>
-    <data id="added"/>
-    <data id="without"/>
   </datamodel>
-
-  <!-- The helpers take everything they read as arguments: they are made
-       once per actor and see no variable by name. -->
-  <script>
-    ahead = (calls, floor, dir) => calls.some((f) => (dir > 0 ? f > floor : f &lt; floor));
-    added = (calls, f) => (calls.includes(f) ? calls : [...calls, f]);
-    without = (calls, f) => calls.filter((c) => c !== f);
-  </script>
 
   <state id="service" initial="operating">
     <!-- A second alarm while the doors close after one starts the recall again. -->
     <transition event="fire.alarm" cond="!In('fire') || In('fireReleasing')" target="fire"/>
     <transition event="error" cond="_event.sendid !== 'reopen' &amp;&amp; _event.sendid !== 'door.signal'">
-      <log label="error" expr="car + ' ' + _event.name + ' ' + _event.sendid"/>
+      <log label="error" expr="name + ' ' + _event.name + ' ' + _event.sendid"/>
     </transition>
 
     <state id="operating" initial="running">
       <onentry>
         <send type="urn:elevator:hw" event="mode">
-          <param name="car" expr="car"/><param name="mode" expr="'operating'"/><param name="floor" expr="floor"/>
+          <param name="car" expr="name"/><param name="mode" expr="'operating'"/><param name="floor" expr="floor"/>
         </send>
         <send event="car.in" targetexpr="dispatcher">
-          <param name="car" expr="car"/><param name="floor" expr="floor"/>
+          <param name="car" expr="name"/><param name="floor" expr="floor"/>
         </send>
       </onentry>
       <onexit>
         <!-- The dispatcher gives this car's hall calls to another car. -->
         <assign location="hallCalls" expr="[]"/>
-        <send event="car.out" targetexpr="dispatcher"><param name="car" expr="car"/></send>
+        <send event="car.out" targetexpr="dispatcher"><param name="car" expr="name"/></send>
       </onexit>
 
       <transition event="maintenance.start" target="maintenance"/>
@@ -102,20 +94,20 @@
            (below). Both regions would take this transition otherwise:
            targetless transitions of two regions never conflict. -->
       <transition event="press" cond="!(In('stopped') &amp;&amp; _event.data.floor === floor) &amp;&amp; Number.isInteger(_event.data.floor) &amp;&amp; _event.data.floor &gt;= 0 &amp;&amp; _event.data.floor &lt; floors">
-        <assign location="carCalls" expr="added(carCalls, _event.data.floor)"/>
+        <script>car.call('carCalls', _event.data.floor)</script>
       </transition>
       <transition event="assign" cond="!(In('stopped') &amp;&amp; _event.data.floor === floor)">
-        <assign location="hallCalls" expr="added(hallCalls, _event.data.floor)"/>
+        <script>car.call('hallCalls', _event.data.floor)</script>
       </transition>
       <!-- A reopen the door controller did not take: it had ended, the
            doors are shut. The call becomes a stop again; the failure may
            come after the car went idle, so it is handled here. -->
       <transition event="error.communication" cond="_event.sendid === 'reopen'">
-        <log label="reopen.late" expr="car + ' ' + floor"/>
+        <log label="reopen.late" expr="name + ' ' + floor"/>
         <if cond="reopens[0] === 'hall'">
-          <assign location="hallCalls" expr="added(hallCalls, floor)"/>
+          <script>car.call('hallCalls', floor)</script>
         <else/>
-          <assign location="carCalls" expr="added(carCalls, floor)"/>
+          <script>car.call('carCalls', floor)</script>
         </if>
         <assign location="reopens" expr="reopens.slice(1)"/>
       </transition>
@@ -132,7 +124,7 @@
                  after maintenance, running its onentry again, and the
                  car must go on the way it was going. -->
             <transition cond="carCalls.length + hallCalls.length &gt; 0 &amp;&amp; In('closed') &amp;&amp; !In('overloaded')" target="moving">
-              <assign location="dir" expr="ahead(carCalls.concat(hallCalls), floor, dir) ? dir : -dir"/>
+              <assign location="dir" expr="car.departure()"/>
             </transition>
           </state>
 
@@ -142,11 +134,10 @@
             <onentry>
               <if cond="hallCalls.includes(floor)">
                 <send event="car.served" targetexpr="dispatcher">
-                  <param name="car" expr="car"/><param name="floor" expr="floor"/>
+                  <param name="car" expr="name"/><param name="floor" expr="floor"/>
                 </send>
               </if>
-              <assign location="carCalls" expr="without(carCalls, floor)"/>
-              <assign location="hallCalls" expr="without(hallCalls, floor)"/>
+              <script>car.serve()</script>
               <assign location="reopens" expr="[]"/>
               <raise event="open"/>
             </onentry>
@@ -162,15 +153,15 @@
             <!-- The doors are about to open: this stop serves the call. -->
             <transition event="assign" cond="_event.data.floor === floor">
               <send event="car.served" targetexpr="dispatcher">
-                <param name="car" expr="car"/><param name="floor" expr="floor"/>
+                <param name="car" expr="name"/><param name="floor" expr="floor"/>
               </send>
             </transition>
             <transition event="press" cond="_event.data.floor === floor"/>
             <transition event="door.reopened">
-              <log label="reopened" expr="car + ' ' + floor"/>
+              <log label="reopened" expr="name + ' ' + floor"/>
               <if cond="reopens.includes('hall')">
                 <send event="car.served" targetexpr="dispatcher">
-                  <param name="car" expr="car"/><param name="floor" expr="floor"/>
+                  <param name="car" expr="name"/><param name="floor" expr="floor"/>
                 </send>
               </if>
               <assign location="reopens" expr="reopens.slice(1)"/>
@@ -183,12 +174,12 @@
           <state id="moving" initial="travelling">
             <onentry>
               <send type="urn:elevator:hw" event="motor">
-                <param name="car" expr="car"/><param name="state" expr="'start'"/><param name="floor" expr="floor"/><param name="dir" expr="dir"/>
+                <param name="car" expr="name"/><param name="state" expr="'start'"/><param name="floor" expr="floor"/><param name="dir" expr="dir"/>
               </send>
             </onentry>
             <onexit>
               <send type="urn:elevator:hw" event="motor">
-                <param name="car" expr="car"/><param name="state" expr="'stop'"/><param name="floor" expr="floor"/><param name="dir" expr="dir"/>
+                <param name="car" expr="name"/><param name="state" expr="'stop'"/><param name="floor" expr="floor"/><param name="dir" expr="dir"/>
               </send>
             </onexit>
             <transition event="done.state.moving" target="stopped"/>
@@ -199,15 +190,15 @@
               <transition event="floor.reached" target="arriving">
                 <assign location="floor" expr="floor + dir"/>
                 <send type="urn:elevator:hw" event="position">
-                  <param name="car" expr="car"/><param name="floor" expr="floor"/>
+                  <param name="car" expr="name"/><param name="floor" expr="floor"/>
                 </send>
                 <send event="car.position" targetexpr="dispatcher">
-                  <param name="car" expr="car"/><param name="floor" expr="floor"/>
+                  <param name="car" expr="name"/><param name="floor" expr="floor"/>
                 </send>
               </transition>
             </state>
             <state id="arriving">
-              <transition cond="carCalls.includes(floor) || hallCalls.includes(floor) || !ahead(carCalls.concat(hallCalls), floor, dir)" target="arrived"/>
+              <transition cond="carCalls.includes(floor) || hallCalls.includes(floor) || !car.ahead()" target="arrived"/>
               <transition target="travelling"/>
             </state>
             <final id="arrived"/>
@@ -229,7 +220,7 @@
               <assign location="doorRunning" expr="false"/>
             </onentry>
             <invoke id="door" src="door.scxml">
-              <param name="car" expr="car"/>
+              <param name="car" expr="name"/>
               <param name="floor" expr="floor"/>
               <param name="mode" expr="'cycle'"/>
               <param name="moveMs" expr="doorMs"/>
@@ -266,13 +257,13 @@
             <onentry>
               <raise event="load.over"/>
               <send type="urn:elevator:hw" event="overload">
-                <param name="car" expr="car"/><param name="on" expr="true"/>
+                <param name="car" expr="name"/><param name="on" expr="true"/>
               </send>
             </onentry>
             <onexit>
               <raise event="load.ok"/>
               <send type="urn:elevator:hw" event="overload">
-                <param name="car" expr="car"/><param name="on" expr="false"/>
+                <param name="car" expr="name"/><param name="on" expr="false"/>
               </send>
             </onexit>
             <transition cond="load &lt;= capacity" target="normal"/>
@@ -284,7 +275,7 @@
     <state id="maintenance">
       <onentry>
         <send type="urn:elevator:hw" event="mode">
-          <param name="car" expr="car"/><param name="mode" expr="'maintenance'"/><param name="floor" expr="floor"/>
+          <param name="car" expr="name"/><param name="mode" expr="'maintenance'"/><param name="floor" expr="floor"/>
         </send>
       </onentry>
       <transition event="maintenance.end" target="resume"/>
@@ -294,7 +285,7 @@
       <onentry>
         <assign location="carCalls" expr="[]"/>
         <send type="urn:elevator:hw" event="mode">
-          <param name="car" expr="car"/><param name="mode" expr="'fire'"/><param name="floor" expr="floor"/>
+          <param name="car" expr="name"/><param name="mode" expr="'fire'"/><param name="floor" expr="floor"/>
         </send>
       </onentry>
       <transition event="fire.clear" cond="!In('fireReleasing')" type="internal" target="fireReleasing"/>
@@ -302,7 +293,7 @@
       <state id="fireClosing">
         <transition cond="doorShut" target="fireTravel"/>
         <invoke id="closer" src="door.scxml">
-          <param name="car" expr="car"/>
+          <param name="car" expr="name"/>
           <param name="floor" expr="floor"/>
           <param name="mode" expr="'close'"/>
           <param name="moveMs" expr="doorMs"/>
@@ -317,12 +308,12 @@
       <state id="fireTravel" initial="recallArriving">
         <onentry>
           <send type="urn:elevator:hw" event="motor">
-            <param name="car" expr="car"/><param name="state" expr="'start'"/><param name="floor" expr="floor"/><param name="dir" expr="-1"/>
+            <param name="car" expr="name"/><param name="state" expr="'start'"/><param name="floor" expr="floor"/><param name="dir" expr="-1"/>
           </send>
         </onentry>
         <onexit>
           <send type="urn:elevator:hw" event="motor">
-            <param name="car" expr="car"/><param name="state" expr="'stop'"/><param name="floor" expr="floor"/><param name="dir" expr="-1"/>
+            <param name="car" expr="name"/><param name="state" expr="'stop'"/><param name="floor" expr="floor"/><param name="dir" expr="-1"/>
           </send>
         </onexit>
         <transition event="done.state.fireTravel" target="fireLobby"/>
@@ -333,7 +324,7 @@
           <transition event="recall.floor" target="recallArriving">
             <assign location="floor" expr="floor - 1"/>
             <send type="urn:elevator:hw" event="position">
-              <param name="car" expr="car"/><param name="floor" expr="floor"/>
+              <param name="car" expr="name"/><param name="floor" expr="floor"/>
             </send>
           </transition>
         </state>
@@ -347,7 +338,7 @@
       <state id="fireLobby">
         <onentry><assign location="doorShut" expr="false"/></onentry>
         <invoke id="holder" src="door.scxml">
-          <param name="car" expr="car"/>
+          <param name="car" expr="name"/>
           <param name="floor" expr="floor"/>
           <param name="mode" expr="'hold'"/>
           <param name="moveMs" expr="doorMs"/>
@@ -359,7 +350,7 @@
       <state id="fireReleasing">
         <transition cond="doorShut" target="operating"/>
         <invoke id="releaser" src="door.scxml">
-          <param name="car" expr="car"/>
+          <param name="car" expr="name"/>
           <param name="floor" expr="floor"/>
           <param name="mode" expr="'close'"/>
           <param name="moveMs" expr="doorMs"/>

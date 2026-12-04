@@ -38,18 +38,16 @@ export class Warehouse {
    * @param {string} [options.holdFor] how long a hold lasts, a delay in seconds or milliseconds ('900s', '500ms')
    * @param {Uint8Array} [options.snapshot] a warehouse to restore instead
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {ConstructorParameters<typeof Link>[0]['fault']} [options.fault]
    * @param {(line: string) => void} [options.trace]
    * @param {(entry: object) => void} [options.onReport] called with each entry of the ledger
    * @param {(line: string) => void} [options.onLog] called with each line of the logs
    */
-  constructor({ catalog = {}, holdFor = '900s', snapshot, clock, datamodel, fault, trace, onReport = () => {}, onLog = () => {} } = {}) {
+  constructor({ catalog = {}, holdFor = '900s', snapshot, clock, fault, trace, onReport = () => {}, onLog = () => {} } = {}) {
     this.link = new Link({ system: WAREHOUSE, peer: STOREFRONT, fault, trace });
     const options = {
       system: WAREHOUSE,
       clock,
-      datamodel,
       transport: this.link.transport,
       ioProcessors: {
         'urn:warehouse:stock': { receive: (send) => {

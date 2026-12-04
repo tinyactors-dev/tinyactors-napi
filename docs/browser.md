@@ -46,8 +46,8 @@ Playwright 1.56.1); the programs are in `tools/spikes/browser/`.
 | Download | built: 137 KiB brotli at `-Oz` (core, the compiler, txml and our C layer; 166 KiB at `-O2`); quickjs later as a second module, about 300 KB brotli more | "Sizes" |
 | Boundary | 5 to 11 ns a call either way, against 75 to 210 ns for a Node-API call; a short string 50 to 600 ns depending on how it is copied | "Boundary costs" |
 | Memory growth | no view of linear memory outlives a call that can allocate: the layer re-derives its views when one reads `byteLength === 0` (1 to 2.4 ns); nothing the application holds is a view | "Memory" |
-| Native datamodel | one shared realm per host (a hidden iframe on a page, `node:vm` in node and bun, the worker's own global in a Worker); a scope per session, as the addon (49 B); a chart-level script's functions the chart's helpers, a top-level `var` the session's, `let`, `const` and `class` refused, as the addon (2026-11-19, replacing M2's session function per declaring chart) | "The native datamodel without node:vm" |
-| CSP | the module needs `'wasm-unsafe-eval'`, the native datamodel `'unsafe-eval'`; without it, under a CSP `sandbox`, or with Trusted Types enforced, a host on the native datamodel is refused at creation (`TA_ERROR_UNSUPPORTED`, the message naming the directive) and quickjs (later) is the way | spike, "CSP" |
+| Native datamodel | one shared realm per host (a hidden iframe on a page, `node:vm` in node and bun, the worker's own global in a Worker); a scope per session, as the addon (49 B); a script a function body, as the addon (ADR 0022, replacing the declarations M3 asked of the engine) | "The native datamodel without node:vm" |
+| CSP | the module needs `'wasm-unsafe-eval'`, a runtime chart (`"browser"`, `"node"`) `'unsafe-eval'`; without it, under a CSP `sandbox`, or with Trusted Types enforced, each runtime chart is refused at its attach (`TA_ERROR_UNSUPPORTED`, the message naming the directive) and portable charts (`"ecmascript"`, QuickJS) run, their modules from the image | spike, "CSP"; ADR 0022 |
 | Exceptions | every import catches and returns a status; an exception that escapes into wasm, or a `WebAssembly.RuntimeError`, poisons the instance, and every host on it refuses with a fault naming the cause; the stack size is set explicitly | the refuter's spike: 1,000 throws leaked 256 KB of shadow stack |
 | Values | CBOR is read and written by core's `ta_cbor_reader` and `ta_cbor_writer` in C, one token per call, and JavaScript makes the values; payloads of the native datamodel are never encoded (a row in `ta_table`, the value at its slot in a JavaScript array, as the addon) | "How values cross" |
 | One API | one `index.d.ts`; one source of tests, made runtime-neutral (harness and helpers), run against the wasm package by an export condition in node and bun and by an import map in Chromium, with a few documented exclusions; a parity check of the exports | "One API" |
@@ -434,31 +434,34 @@ and node 22, and only primitives and callables cross it).
 context, keep native as default"; it replaces M2's session function per
 declaring chart, below in "As built" and in "Realms", a record): a scope
 object per session in the shared realm, the addon's code path (49 B),
-whatever the chart's scripts declare. What a script declares is asked of
-the engine by `realm.js`'s `script`, shared with the addon (a candidate
-name is declared when the script followed by `let <name>` does not parse
-as a strict function body, lexically when the script followed by `var
-<name>` does not either, a function when `typeof` reads one before any
-statement runs): a chart-level script's functions are the chart's
-helpers, made once on its scopes' prototype; a top-level `var` is a
-variable of the session, read from the scope before the script runs and
-written back after; a top-level `let`, `const` or `class` refuses the
-script (its `error.execution`), and `compileCharts` warns of it.
+whatever the chart's scripts declare. A script is a function body, as
+in the addon: compiled as an expression is, its declarations its run's
+own; nothing analyses it.
 Hibernation, migration and snapshots have one path, the addon's.
 
-**CSP** (decided, with M3). The native datamodel evaluates chart text,
-so it needs `'unsafe-eval'`; the module itself needs `'wasm-unsafe-eval'`
-(spike, "Scheduling, Workers and CSP"). A host on the native datamodel
-is refused at creation with `TA_ERROR_UNSUPPORTED` when the realm's
+**The runtime datamodel's names** (ADR 0022, decision 10). The package
+registers its runtime datamodel as `"browser"` and `"node"`
+(`datamodels: {browser: {}}`, two bindings of one vtable over one set of
+tables: the C layer's `ta_web_host.browser` is a copy of the vtable named
+`"browser"`), so a `"node"` chart runs on either package; `datamodels:
+{node: {}}` registers `"node"` alone, as the addon does. A snapshot keys
+the state by the name the options gave (`"browser"` or `"node"`).
+
+**CSP** (decided, with M3; moved to the attach by ADR 0022). A runtime
+chart's datamodel compiles chart text, so it needs `'unsafe-eval'`; the
+module itself needs `'wasm-unsafe-eval'` (spike, "Scheduling, Workers and
+CSP"). Each runtime chart is refused at its attach (`addImage`) with
+`TA_ERROR_UNSUPPORTED`, `chart `NAME`: ` and the reason, when the realm's
 `Function` is refused (no `'unsafe-eval'`), when the page runs under a
 CSP `sandbox` without `allow-same-origin`, or when Trusted Types are
 enforced (`require-trusted-types-for 'script'`, which guards string
-evaluation even with `'unsafe-eval'`), the message naming the directive.
-`compileCharts`'s syntax check of `"ecmascript"` charts
-(`l-p4-examples-iot-syntax-unchecked`) parses with the same constructor,
-nothing run, and is skipped under such a policy, which the README says.
-quickjs (p5-quickjs) is the datamodel for such a page, in a second module
-that a page without it does not download (bindings.md section 11).
+evaluation even with `'unsafe-eval'`), the message naming the directive;
+`options.modules`, checked by the application's kit, is refused at the
+host's creation then. `compileCharts` parses no ECMAScript (ADR 0022,
+packet c9), so it runs the same under any policy, and portable charts
+(`"ecmascript"`, QuickJS inside the module, their `.mjs` modules from the
+image) run under it: `tools/smoke-wasm-browser.mjs` checks both under a
+policy without `'unsafe-eval'`.
 
 **As built before 2026-11-19 (p5-datamodel,** `wasm/lib/datamodel.mjs`, `wasm/lib/realms.mjs`;
 docs/log.xml, `l-p5-datamodel-*`): the session function is a generator
@@ -693,7 +696,8 @@ and M6 on the refutation's verdicts, and M5 stays the maintainer's.
 - **M3, the shared realm and the policy** (`l-p5-design-realm`,
   decided): an iframe on a page, `node:vm` in node and bun, the worker's
   global in a Worker; the native datamodel refused at creation without
-  `'unsafe-eval'`, under a CSP `sandbox` or with Trusted Types enforced.
+  `'unsafe-eval'`, under a CSP `sandbox` or with Trusted Types enforced
+  (since ADR 0022, each runtime chart at its attach).
 - **M4, loading** (`l-p5-design-loading`, decided): top-level `await` by
   default, `@tinyactors/wasm/init` for Service Workers and old bundlers,
   es2022.

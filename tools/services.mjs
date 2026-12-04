@@ -3,7 +3,7 @@
 // (docs/plan.xml, p2-services; translated from
 // tinyactors-cpython/tools/services.py).
 //
-//     node tools/services.mjs [--actors N] [--events E] [--datamodel native|quickjs] [--seed K]
+//     node tools/services.mjs [--actors N] [--events E] [--datamodel node|ecmascript] [--seed K]
 //
 // The application's side of invoked services (README, "Invoked services"),
 // as a program would write it:
@@ -31,7 +31,7 @@
 // actor.
 
 import { compileCharts, Host } from '@tinyactors/node';
-import { BATCH, engine, random } from './store.mjs';
+import { BATCH, datamodelOption, engine, on, random } from './store.mjs';
 
 const COUNTER = 'urn:example:counter';
 
@@ -79,13 +79,13 @@ const CLIENT = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" dat
 `;
 
 function options(argv) {
-  const given = { actors: 200_000, events: 1_000_000, datamodel: 'native', seed: 1 };
+  const given = { actors: 200_000, events: 1_000_000, datamodel: 'node', seed: 1 };
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
     if (!(name in given) || i + 1 >= argv.length) throw new Error(`unknown option ${argv[i]}`);
     given[name] = name === 'datamodel' ? argv[i + 1] : Number(argv[i + 1]);
   }
-  if (!['native', 'quickjs'].includes(given.datamodel)) throw new Error('--datamodel is native or quickjs');
+  datamodelOption(given.datamodel);
   return given;
 }
 
@@ -167,12 +167,12 @@ async function main() {
   // datamodel does not detach _event), so on quickjs maxEvents counts the
   // actors too. The counter's instance fits in 128 B, its strings in 16;
   // tracing off (nobody exports the traces here).
-  const events = 16384 + (o.datamodel === 'quickjs' ? room : 0);
+  const events = 16384 + (o.datamodel === 'ecmascript' ? room : 0);
   const config = {
     system: { maxActors: room, maxRequests: room, maxEvents: events, instanceBytes: 128 * room, stringBytes: 16384 + 16 * room, tracing: false },
   };
   const host = new Host([], { system: 'services', config, ...engine(o.datamodel), log: world.log, services: { [COUNTER]: world.start } });
-  const compiled = compileCharts([{ name: 'client.scxml', text: CLIENT }]);
+  const compiled = compileCharts([{ name: 'client.scxml', text: on(o.datamodel, CLIENT) }]);
   host.addImage(compiled.image);
   compiled.close();
   const chart = host.chart('client');

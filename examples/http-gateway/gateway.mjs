@@ -29,10 +29,9 @@ export class Gateway {
    * @param {{ [apiKey: string]: { client: string, plan: string } }} options.keys
    * @param {{ [plan: string]: object }} [options.plans] the limits of each plan
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {number} [options.traceSeed] seeds the trace ids the gateway starts (random without one)
    */
-  constructor({ upstream, collector, keys, plans = PLANS, clock, datamodel, traceSeed }) {
+  constructor({ upstream, collector, keys, plans = PLANS, clock, traceSeed }) {
     this.upstream = upstream.replace(/\/$/, '');
     this.collector = collector?.replace(/\/$/, '');
     this.keys = keys;
@@ -59,7 +58,6 @@ export class Gateway {
           ...(this.collector && { telemetry: { flushInterval: 1000, resource: { 'service.name': 'http-gateway' } } }),
         },
         clock,
-        datamodel,
         ioProcessors: {
           // The request to the upstream, answered when the upstream answers:
           // an async receive, so its send stays readable after the await. A

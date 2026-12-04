@@ -24,8 +24,9 @@ lifecycle (orders, sessions, devices, workflows), when you want timeouts
 and retries written as states rather than timers, or when the same logic
 must run in tests without the network.
 
-This README describes the package as it is built from `main`. The last
-version on npm, 0.2.0, is an earlier binding with another API.
+This README describes the package as it is built from `main`, which can
+be ahead of the latest release on npm; each release's notes say what it
+changed ([releases](https://github.com/tinyactors-dev/tinyactors-napi/releases)).
 
 ## Install
 
@@ -136,9 +137,7 @@ What happened, step by step:
 2. **`compileCharts`** checks the chart and compiles it. A mistake in the
    XML, an unknown state id or a malformed attribute throws a
    `CompileError` here, before anything runs. JavaScript that does not
-   parse is a warning in `compiled.diagnostics` (SCXML makes it an
-   `error.execution` when it runs), and an error with
-   `compileCharts(sources, { warningsAsErrors: true })`.
+   parse compiles: SCXML makes it an `error.execution` when it runs.
 3. **`new Host(charts, options)`** makes a host and adds the compiled
    images to it, so the compile result can be closed at once. `system`
    names this system; `ioProcessors` are the I/O processors its charts
@@ -151,6 +150,10 @@ What happened, step by step:
    The actor runs on the event loop on its own; `idle()` only watches.
    `host.close()` frees the host.
 
+The [chat tutorial](https://github.com/tinyactors-dev/tinyactors/tree/main/tinyactors-napi/examples/chat-tutorial) goes on from here in five steps: a room,
+users with presence, a workspace that makes the rooms, a status roster,
+and hibernation.
+
 ## Concepts
 
 Read these in order the first time. Each builds on the one before.
@@ -160,11 +163,17 @@ Read these in order the first time. Each builds on the one before.
 A chart is an SCXML document. Its parts, from the outside in:
 
 - **`<scxml>`** names the chart (`name`), its first state (`initial`) and
-  its language for data and expressions. Write `datamodel="ecmascript"`,
-  JavaScript, on every chart. A chart without the attribute gets SCXML's
-  null datamodel, which evaluates no expression and says nothing about it:
-  its `<log>`s and `<data>` do nothing. Another value is refused when the
-  image is added (`host.addImage` throws `TA_ERROR_INVALID`).
+  its language for data and expressions, JavaScript of one of two kinds.
+  `datamodel="ecmascript"` is a **portable chart**: it runs on QuickJS,
+  sandboxed and limited, the same in every host and binding, its logic in
+  `.mjs` modules the image carries ([the quickjs sandbox](docs/guide/quickjs.md)).
+  `datamodel="node"` is a **runtime chart**: it runs in your own engine,
+  trusted, its logic in the host's [modules](#modules). A host runs the
+  kinds its `datamodels` option registers (`ecmascript` alone when it is
+  absent), and `addImage` refuses a chart of another. A chart without
+  the attribute gets SCXML's null datamodel, which evaluates no
+  expression and says nothing about it: its `<log>`s and `<data>` do
+  nothing.
 - **`<state id>`** is a state the actor can be in. States nest (a
   compound state has children, one of them active), and `<parallel>`
   holds regions that are all active at once. **`<final>`** ends the
@@ -262,7 +271,7 @@ frees the host, and drops every handler that was still waiting.
 ### Actors, sessions and addresses
 
 `spawn` returns an **`Actor`**: the host it lives in and its **session**,
-`actor.id`, a `bigint` unique in its host. The actor takes inputs itself
+`actor.id`, a `bigint` that names one live actor of its host. The actor takes inputs itself
 (`actor.send(event, data)`, `actor.terminate()`), answers the typed
 methods as promises (`await actor.state()`, `actor.context()`,
 `actor.get()`), and `actor.done` settles with its donedata when it ends.
@@ -415,6 +424,80 @@ keep (`const { data } = send`). A handler that returns a promise (an
 `async` function) is the exception: the host fills its view with every
 field before moving on, so it may `await` and answer later.
 
+### Modules
+
+A `"node"` chart calls your own synchronous functions by a module's
+name: give the host `modules`, and the charts on its `"node"` datamodel
+see each module as a variable.
+
+```js
+import { compileCharts, Host } from '@tinyactors/node';
+
+const chart = `
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="node" name="cart" initial="open">
+  <datamodel>
+    <data id="items" expr="[{sku: 'tea', price: 4}, {sku: 'cup', price: 7}]"/>
+    <data id="due" expr="0"/>
+  </datamodel>
+  <state id="open">
+    <transition event="checkout">
+      <assign location="due" expr="pricing.total(items, _event.data.discount)"/>
+      <log label="due" expr="due"/>
+    </transition>
+  </state>
+</scxml>`;
+
+const compiled = compileCharts([{ name: 'cart.scxml', text: chart }]);
+const host = new Host(compiled, {
+  system: 'shop',
+  datamodels: { node: {} },
+  modules: {
+    pricing: {
+      total(items, discount) {
+        return items.reduce((sum, item) => sum + item.price, 0) - discount;
+      },
+    },
+  },
+  log: (entry) => console.log(`${entry.label}: ${entry.text}`),
+});
+compiled.close();
+host.spawn('cart').send('checkout', { discount: 1 });
+await host.idle();
+host.close();
+```
+
+It prints:
+
+```output
+due: 10
+```
+
+- A call's arguments and its result are values of the table below,
+  copied: your function gets your realm's arrays and objects, and the
+  chart gets its own. A call's `this` reads the session's names (each a
+  copy) and writes the ones its chart declares, until the call returns.
+- **A module's function runs inside the host's run.** It returns its
+  result; a promise it returns is the call's `error.execution`, and an
+  `async` or generator function is refused with a `TypeError` when the
+  host is made. Asynchronous work (a database, a request) belongs to an
+  [invoked service](docs/guide/services.md) or an
+  [I/O processor](docs/guide/io-processors.md). A call into the module's
+  own host throws `TA_ERROR_STATE`.
+- A module named like a chart's `<data>`, a system variable, `In` or a
+  global of the charts' context (`Math`, `JSON`) refuses the chart at
+  `addImage`, naming both. A call of a module the host does not have is
+  the chart's `error.execution` (a `ReferenceError` naming it).
+- A module is the host's, so a session that calls one hibernates,
+  migrates and is snapshotted as any other; `Host.restore` takes
+  `modules` again. An `"ecmascript"` chart gets its modules from the
+  image instead, as portable `.mjs` files ([the quickjs
+  sandbox](docs/guide/quickjs.md)); a host without `node` refuses
+  `modules`.
+- A call costs about 1.2 to 1.9 us more than the same work written in
+  the chart (Proxy, copies of a three-item array each way: node 22.23,
+  bun 1.4, x86_64 Linux, 4 CPUs, 2026-12-04), and nothing per actor.
+
 ### Values
 
 What crosses between your program and a chart (event data, spawn params,
@@ -450,21 +533,23 @@ you move it, so a test of a 30-second timeout takes no time:
 ```js
 import { compileCharts, Host, SimulatedClock } from '@tinyactors/node';
 
-const compiled = compileCharts([{ name: 'door.scxml', text: `
+const compiled = compileCharts([{ name: 'checkout.scxml', text: `
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="door" initial="open">
-  <state id="open">
-    <onentry><send event="close" delay="30s"/></onentry>
-    <transition event="close" target="closed"/>
+       datamodel="ecmascript" name="checkout" initial="awaitingPayment">
+  <state id="awaitingPayment">
+    <onentry><send event="expire" delay="30s"/></onentry>
+    <transition event="paid" target="paid"/>
+    <transition event="expire" target="expired"/>
   </state>
-  <final id="closed"><onentry><log expr="'closed'"/></onentry></final>
+  <final id="paid"/>
+  <final id="expired"><onentry><log expr="'expired'"/></onentry></final>
 </scxml>` }]);
 
 const clock = new SimulatedClock();
 const host = new Host(compiled, { system: 'demo', clock, log: (entry) => console.log(entry.text, 'at', clock.now) });
 compiled.close();
 
-host.spawn('door');
+host.spawn('checkout');
 await host.idle();
 console.log('next deadline in', host.nextDeadline, 'ms');
 clock.increment(29_999);
@@ -476,7 +561,7 @@ host.close();
 
 ```output
 next deadline in 30000 ms
-closed at 30000
+expired at 30000
 ```
 
 `host.now()` reads the host's clock in milliseconds (the simulated
@@ -568,12 +653,26 @@ TA_ERROR_INVALID - the host has no chart of that name
 
 ## Before you use it
 
-- **Chart code is trusted code.** On the native datamodel (the default)
-  a chart's expressions and scripts run in `node:vm` contexts of your own
-  engine, and a `vm` context is not a security boundary. Run charts you do
-  not trust on quickjs, the sandbox: `new Host(charts, { system,
-  datamodel: 'quickjs', quickjs: { maxOps, memoryLimit } })`
-  ([the quickjs sandbox](docs/guide/quickjs.md)).
+- **A `"node"` chart's code is trusted code, and `datamodels` is the
+  sandbox's boundary.** A chart that declares `datamodel="node"` runs its
+  expressions and scripts in a `node:vm` context of your own engine, and
+  a `vm` context is not a security boundary. An `"ecmascript"` chart runs
+  on QuickJS, the sandbox, with limits: `new Host(charts, { system,
+  datamodels: { ecmascript: { maxOps, memoryLimit } } })` ([the quickjs
+  sandbox](docs/guide/quickjs.md)). A host registers `ecmascript` alone
+  unless `datamodels` names `node`, so a host for charts you do not trust
+  leaves `node` out, and `addImage` refuses their `"node"` charts.
+- **A module runs inside the host's run, and may not call its host.**
+  A host module's function, and a portable chart's `.mjs`, returns its
+  result there and then; a call into the module's own host throws
+  `TA_ERROR_STATE`. Asynchronous work (a database, a request, a timer)
+  belongs to an [invoked service](docs/guide/services.md) or an
+  [I/O processor](docs/guide/io-processors.md), which answer with an
+  event.
+- **State that must survive belongs in `<data>`.** Hibernation,
+  migration and a snapshot keep an actor's `<data>` (and the names its
+  `<foreach>`es bind), never a module's own state or a `"node"` script's
+  locals.
 - **An open host with a pending deadline keeps the process alive, and
   only then** (a delayed `<send>`, a timeout, the telemetry flush): the host arms one
   timer at its next deadline, as `setTimeout` does, and `host.close()`
@@ -597,22 +696,21 @@ TA_ERROR_INVALID - the host has no chart of that name
 - **`using host = new Host(...)` needs a runtime that parses `using`:**
   Bun 1.4 does, Node.js 22 does not. `Symbol.dispose` and
   `Symbol.asyncDispose` call `close()`, which works everywhere.
-- **A script's top-level declarations are the session's or the
-  chart's, never a context of their own.** On the native datamodel every
-  session of a host is an object in the host's one `vm` context. A
-  chart-level `<script>`'s `function`s are the chart's helpers, made once
-  and seeing no session's variables by name (pass them what they read); a
-  top-level `var` is a variable of the session; a top-level `let`,
-  `const` or `class` is refused, the script's `error.execution`, and
-  `compileCharts` warns of each at its script's line, naming the
-  `<data id>` to declare instead
-  ([Writing charts](docs/guide/charts.md#scripts)). So every session can
-  be hibernated, migrated and snapshotted whatever its scripts declare.
+- **A `"node"` chart's `<script>` is a function body.** Every
+  `<script>`, chart-level or not, runs as a strict function inside the
+  session's scope, as an expression does: its `var`, `let`, `const`,
+  `class` and `function` declarations are its run's own, gone when it
+  returns, and an assignment to a name the session does not declare is
+  the script's `error.execution`. A session's state is its `<data>` (and
+  the names its `<foreach>`es bind): what hibernation, migration and a
+  snapshot keep ([Writing charts](docs/guide/charts.md#scripts)). A blob
+  or snapshot that holds another name, written before scripts were
+  function bodies, is refused with `TA_ERROR_INVALID` naming it.
 - **The charts of a host share the builtins of its shared context.** On
-  the native datamodel the charts run in one `vm` context per host, so a chart that changes a builtin (`Math.random = ...`,
+  the `"node"` datamodel the charts run in one `vm` context per host, so a chart that changes a builtin (`Math.random = ...`,
   `Array.prototype.sum = ...`) changes it for the host's other charts
   there; its sessions' own variables stay apart. On quickjs the same holds,
-  unless `quickjs: { realm: 'isolated' }` gives each session a context of
+  unless `datamodels: { ecmascript: { realm: 'isolated' } }` gives each session a context of
   its own ([the quickjs sandbox](docs/guide/quickjs.md#realms)).
 
 ## Operating a host
@@ -685,6 +783,8 @@ are in the package too, under `docs/guide/` in
 
 Writing an application:
 
+- [Chat tutorial](https://github.com/tinyactors-dev/tinyactors/tree/main/tinyactors-napi/examples/chat-tutorial): a chat in five
+  steps, each a program you can run.
 - [Writing charts](docs/guide/charts.md): JavaScript in charts, scripts,
   XML data, several charts, `<invoke>` of a chart, systems and `boot`.
 - [I/O processors](docs/guide/io-processors.md): your code as a chart's
@@ -727,7 +827,8 @@ Wire format:
 
 The example applications in the repository (`examples/`) put these
 together; the chat (`examples/chat-rooms/`) is the one the application
-API was designed against.
+API was designed against, and the chat tutorial (`examples/chat-tutorial/`)
+builds up to it.
 
 The reference is the doc comment of each export in
 [index.d.ts](index.d.ts), which an editor shows on hover. In TypeScript

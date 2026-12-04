@@ -12,9 +12,13 @@
 
   It reports every decision on a call to the building through the I/O
   processor urn:elevator:report.
+
+  A runtime chart (datamodel="node"): the assignment of calls to cars is
+  the application's module `dispatch` (modules.mjs), which reads the
+  cars' status and the calls through `this` and writes the calls.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="dispatcher" initial="dispatching">
+       datamodel="node" name="dispatcher" initial="dispatching">
   <datamodel>
     <!-- Set by spawn's params: the system's id and the cars' names. -->
     <data id="system" expr="'building'"/>
@@ -27,43 +31,17 @@
     <data id="result"/>
     <data id="order"/>
     <data id="name"/>
-    <data id="plan"/>
   </datamodel>
-
-  <script>
-    // Gives each floor of `floors` to the cheapest car in service, writing
-    // calls[floor]; returns the orders, and the floors no car could take.
-    plan = (status, calls, floors) => {
-      const orders = [];
-      const left = [];
-      for (const floor of floors) {
-        let best = null;
-        let bestCost = Infinity;
-        for (const car of Object.keys(status).sort()) {
-          const s = status[car];
-          if (!s.inService) continue;
-          const held = Object.values(calls).filter((c) => c === car).length;
-          const cost = Math.abs(s.floor - floor) + 2 * held;
-          if (cost &lt; bestCost) { best = car; bestCost = cost; }
-        }
-        const from = calls[floor] ?? null;
-        calls[floor] = best;
-        if (best === null) left.push(floor);
-        else orders.push({ floor, car: best, from });
-      }
-      return { orders, left };
-    };
-  </script>
 
   <state id="bank" initial="dispatching">
     <transition event="car.in">
       <script>status[_event.data.car] = { floor: _event.data.floor, inService: true };</script>
-      <assign location="result" expr="plan(status, calls, Object.keys(calls).filter((f) => calls[f] === null).map(Number))"/>
+      <assign location="result" expr="dispatch.plan(Object.keys(calls).filter((f) => calls[f] === null).map(Number))"/>
       <raise event="send.orders"/>
     </transition>
     <transition event="car.out">
       <script>if (status[_event.data.car]) status[_event.data.car].inService = false;</script>
-      <assign location="result" expr="plan(status, calls, Object.keys(calls).filter((f) => calls[f] === _event.data.car).map(Number))"/>
+      <assign location="result" expr="dispatch.plan(Object.keys(calls).filter((f) => calls[f] === _event.data.car).map(Number))"/>
       <raise event="send.orders"/>
     </transition>
     <transition event="car.position">
@@ -99,7 +77,7 @@
         <send type="urn:elevator:report" event="call.duplicate"><param name="floor" expr="_event.data.floor"/></send>
       </transition>
       <transition event="hall.call">
-        <assign location="result" expr="plan(status, calls, [_event.data.floor])"/>
+        <assign location="result" expr="dispatch.plan([_event.data.floor])"/>
         <raise event="send.orders"/>
       </transition>
       <transition event="fire.alarm" target="fireRecall"/>

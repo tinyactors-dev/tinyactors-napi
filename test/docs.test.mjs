@@ -74,7 +74,7 @@ test('every export of index.d.ts, and every member of Host, has a doc comment', 
   if (missing.length) throw new Error(`no doc comment:\n${missing.join('\n')}`);
 });
 
-if (DATAMODEL === 'native') {
+if (DATAMODEL === 'node') {
   const examples = everyExample.filter((example) => !example.browser && example.file === undefined);
   const directory = mkdtempSync(join(ROOT, 'build', 'docs-'));
   // a few at a time: each is a runtime of its own

@@ -19,13 +19,12 @@ export class ApprovalDesk {
    * @param {object} options
    * @param {string} options.dir where the archive writes its records
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {{ legal?: number, finance?: number, signoff?: number }} [options.slaMs] each stage's SLA
    * @param {number} [options.legalFirstAt] the amount from which finance waits for legal
    * @param {(xml: string) => Promise<void> | void} [options.beforeArchive] called with each
    *   record before it is stored; a test makes the archive fail by throwing here
    */
-  constructor({ dir, clock, datamodel, slaMs, legalFirstAt, beforeArchive }) {
+  constructor({ dir, clock, slaMs, legalFirstAt, beforeArchive }) {
     this.dir = dir;
     this.slaMs = slaMs;
     this.legalFirstAt = legalFirstAt;
@@ -47,7 +46,6 @@ export class ApprovalDesk {
     this.host = new Host(compiled, {
       system: 'approvals',
       clock,
-      datamodel,
       ioProcessors: {
         'urn:approval:notify': { receive: (send) => this.notify(send.event, send.data) },
         // The archive is a slow system: receive returns a promise, so its

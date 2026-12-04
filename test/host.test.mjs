@@ -10,8 +10,6 @@ import { CONFIG, ENDER, ENGINE, hostWith, image, named, processor, scxml, status
 import { collect, run, test } from './harness.mjs';
 import { wasm } from './runtime.mjs';
 
-const QUICKJS = { datamodel: 'quickjs' };
-
 
 function equal(actual, expected, what) {
   if (actual !== expected) throw new Error(`${what}: ${actual}, expected ${expected}`);
@@ -55,45 +53,54 @@ test('a refused config throws core\'s error', () => {
   }, 'no system id');
 });
 
-test('a host that names no datamodel gets the native one', async () => {
-  // The native datamodel is the application's engine (V8 or
-  // JavaScriptCore, with WebAssembly); quickjs has none.
-  const chart = scxml('out', `
-    <state id="s"><onentry><send event="out" type="urn:out" target="x"><content expr="typeof WebAssembly"/></send></onentry></state>`);
-  const seen = {};
-  for (const options of [undefined, {}, { datamodel: 'native' }, QUICKJS]) {
-    const host = new Host([], {
-      system: 't',
-      ...options,
-      ioProcessors: { 'urn:out': processor((send) => { seen[options?.datamodel ?? String(options)] = send.data; }) },
-    });
-    host.addImage(image({ out: chart }));
-    host.spawn(host.chart('out'));
-    await host.idle();
-    host.close();
-  }
-  equal(JSON.stringify(seen), JSON.stringify({ undefined: 'object', '[object Object]': 'object', native: 'object', quickjs: 'undefined' }), 'which datamodel ran');
+test('a host that names no datamodels registers ecmascript alone; each named one runs its charts', async () => {
+  // "ecmascript" is QuickJS, which has no WebAssembly; "node" is the
+  // application's engine (V8 or JavaScriptCore), which has.
+  const chart = (datamodel) => scxml(`out-${datamodel}`, `
+    <state id="s"><onentry><send event="out" type="urn:out" target="x"><content expr="typeof WebAssembly"/></send></onentry></state>`, { datamodel });
+  const seen = [];
+  const host = new Host([], { system: 't', datamodels: { ecmascript: {}, node: {} }, ioProcessors: { 'urn:out': processor((send) => { seen.push(send.data); }) } });
+  host.addImage(image({ 'out-ecmascript': chart('ecmascript'), 'out-node': chart('node') }));
+  host.spawn('out-ecmascript');
+  host.spawn('out-node');
+  await host.idle();
+  host.close();
+  equal(seen.sort().join(','), 'object,undefined', 'both datamodels side by side');
+  const portable = new Host([], { system: 't' });
+  throws(() => portable.addImage(image({ 'out-node': chart('node') })), (error) => {
+    if (!(error instanceof TinyactorsError) || !/out-node/.test(error.message) || !/node/.test(error.message)) throw error;
+  }, 'a "node" chart on a host of ecmascript alone');
+  portable.addImage(image({ 'out-ecmascript': chart('ecmascript') }));
+  portable.close();
 });
 
-test('quickjsHeapBytes is the quickjs engine\'s heap; undefined on a native host and once closed', async () => {
+test('quickjsHeapBytes and quickjsHeapBlocks are the quickjs engine\'s heap; 0 on a host without ecmascript, undefined once closed', async () => {
   const chart = scxml('hog', `
     <datamodel><data id="kept" expr="[]"/></datamodel>
-    <state id="s"><transition event="grow"><script>for (let i = 0; i &lt; 20000; i++) kept.push({ i })</script></transition></state>`);
-  const native = new Host([], { ...CONFIG, datamodel: 'native' });
-  equal(native.quickjsHeapBytes, undefined, 'a native host');
-  native.close();
-  const host = new Host([], { ...CONFIG, ...QUICKJS });
+    <state id="s"><transition event="grow"><script>for (let i = 0; i &lt; 20000; i++) kept.push({ i })</script></transition></state>`, { datamodel: 'ecmascript' });
+  const node = new Host([], { ...CONFIG, datamodels: { node: {} } });
+  node.addImage(image({ idle: scxml('idle', '<state id="s"/>', { datamodel: 'node' }) }));
+  node.spawn('idle');
+  await node.idle();
+  equal(node.quickjsHeapBytes, 0, 'a host of "node" charts');
+  equal(node.quickjsHeapBlocks, 0, 'a host of "node" charts\' blocks');
+  node.close();
+  const host = new Host([], { ...CONFIG });
   host.addImage(image({ hog: chart }));
   const session = host.spawn(host.chart('hog'));
   await host.idle();
   const before = host.quickjsHeapBytes;
+  const blocks = host.quickjsHeapBlocks;
+  if (!(Number.isSafeInteger(blocks) && blocks > 0)) throw new Error(`a quickjs host's blocks read ${blocks}`);
   if (!(typeof before === 'number' && before > 0)) throw new Error(`a quickjs host's heap reads ${before}`);
   host.send(session, 'grow');
   await host.idle();
   const after = host.quickjsHeapBytes;
+  if (!(host.quickjsHeapBlocks > blocks)) throw new Error(`20,000 objects kept: the blocks went from ${blocks} to ${host.quickjsHeapBlocks}`);
   if (!(after > before + 20000 * 16)) throw new Error(`20,000 objects kept: the heap went from ${before} to ${after} bytes`);
   host.close();
   equal(host.quickjsHeapBytes, undefined, 'a closed host');
+  equal(host.quickjsHeapBlocks, undefined, 'a closed host\'s blocks');
 });
 
 test('options are checked', () => {
@@ -102,7 +109,12 @@ test('options are checked', () => {
   };
   const config = { system: 't' };
   throws(() => new Host([], { ...config, ...ENGINE, bogus: 1 }), typeError, 'an unknown option');
-  throws(() => new Host([], { ...config, datamodel: 'v8' }), typeError, 'an unknown datamodel');
+  throws(() => new Host([], { ...config, datamodels: { v8: {} } }), (error) => {
+    typeError(error);
+    if (!/v8/.test(error.message)) throw error;
+  }, 'an unknown datamodel, named');
+  throws(() => new Host([], { ...config, datamodels: {} }), typeError, 'no datamodel');
+  throws(() => new Host([], { ...config, datamodels: ['ecmascript'] }), typeError, 'datamodels that are an array');
   throws(() => new Host([], { ...config, ...ENGINE, log: 1 }), typeError, 'a handler that is not a function');
   throws(() => new Host([], { ...config, ...ENGINE, ioProcessors: { 'urn:x': () => {} } }), typeError, 'a processor that is a function');
   throws(() => new Host([], { ...config, ...ENGINE, ioProcessors: { 'urn:x': 1 } }), typeError, 'a processor that is a number');
@@ -114,18 +126,17 @@ test('options are checked', () => {
   throws(() => new Host([], { ...config, ...ENGINE, store: {} }), typeError, 'a store without its methods');
   throws(() => new Host([], { ...config, ...ENGINE, resident: 10 }), typeError, 'resident without a store');
   throws(() => new Host({}, { ...config, ...ENGINE }), typeError, 'charts that are not images');
-  throws(() => new Host([], { ...config, datamodel: 'native', quickjs: {} }), typeError, 'quickjs limits on a native host');
-  throws(() => new Host([], { ...config, quickjs: {} }), typeError, 'quickjs limits on a host of the default datamodel');
-  throws(() => new Host([], { ...config, ...QUICKJS, quickjs: { maxOps: -1 } }), typeError, 'a negative maxOps');
-  throws(() => new Host([], { ...config, ...QUICKJS, quickjs: { realm: 'shared' } }), typeError, 'an unknown realm');
-  throws(() => new Host([], { ...config, ...QUICKJS, quickjs: { heap: 1 } }), typeError, 'an unknown quickjs option');
+  throws(() => new Host([], { ...config, datamodels: { node: { maxOps: 1 } } }), typeError, 'an option the node datamodel lacks');
+  throws(() => new Host([], { ...config, datamodels: { ecmascript: { maxOps: -1 } } }), typeError, 'a negative maxOps');
+  throws(() => new Host([], { ...config, datamodels: { ecmascript: { realm: 'auto' } } }), typeError, 'an unknown realm');
+  throws(() => new Host([], { ...config, datamodels: { ecmascript: { heap: 1 } } }), typeError, 'an unknown quickjs option');
+  throws(() => new Host([], { ...config, datamodels: { ecmascript: 1 } }), typeError, 'limits that are not an object');
   throws(() => Host([], config), typeError, 'a call without new');
   throws(() => new Host([], { system: 'tinyactors-ask' }), status('TA_ERROR_INVALID'), 'the system id ask() reserves');
   const host = new Host([], {
     ...config,
-    ...QUICKJS,
     ioProcessors: { 'urn:x': processor(() => {}) },
-    quickjs: { maxOps: 1000, memoryLimit: 1 << 26, stackLimit: 1 << 20, realm: 'isolated' },
+    datamodels: { node: {}, ecmascript: { maxOps: 1000, memoryLimit: 1 << 26, stackLimit: 1 << 20, realm: 'isolated' } },
   });
   host.close();
 });
@@ -244,11 +255,11 @@ test('one 2 MB send leaves the host arena under its cap', async () => {
   const big = Array.from({ length: 200_000 }, (_, i) => `item${i}`);
   const CHART = scxml('big', `
   <datamodel><data id="d" expr="0"/></datamodel>
-  <state id="s"><transition event="x"><assign location="d" expr="_event.data.length"/></transition></state>`);
+  <state id="s"><transition event="x"><assign location="d" expr="_event.data.length"/></transition></state>`, { datamodel: 'ecmascript' });
   const bytes = image({ big: CHART });
   const hosts = [];
   for (let i = 0; i < 16; i++) {
-    const host = new Host([], { ...CONFIG, ...QUICKJS });
+    const host = new Host([], { ...CONFIG });
     host.addImage(bytes);
     const session = host.spawn(host.chart('big'));
     host.send(session, 'x', [1]);
@@ -297,6 +308,17 @@ test('addImage takes a Uint8Array, a Buffer or an ArrayBuffer, and returns the s
   for (const value of [undefined, 'image', [1, 2], new Uint16Array(4), new DataView(buffer)]) {
     throws(() => host.addImage(value), typeError, `addImage(${Object.prototype.toString.call(value)})`);
   }
+  host.close();
+});
+
+test('addImage of a chart whose datamodel the host lacks: the host\'s sentence names the chart and the datamodels', () => {
+  const host = new Host([], { system: 't' }); // ecmascript alone
+  throws(() => host.addImage(image({ order: scxml('order', '<state id="s"/>', { datamodel: 'node' }) })), (error) => {
+    status('TA_ERROR_UNSUPPORTED')(error);
+    equal(error.message, 'chart `order` declares datamodel `node`, which this host does not register (it registers `ecmascript`)');
+    return true;
+  });
+  equal(host.addImage(image({ waiter: scxml('waiter', '<state id="s"/>', { datamodel: 'ecmascript' }) })), 0, 'nothing was added; the host goes on');
   host.close();
 });
 

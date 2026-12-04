@@ -265,7 +265,7 @@
          document ends. A failed archive is retried every second.
          The record is XML text that metadataXML() writes, not an inline
          XML <content>: inline XML would reach the I/O processor as its
-         text on both datamodels, but it is fixed in the chart, and the
+         text, but it is fixed in the chart, and the
          record holds the document's variables. -->
     <state id="archiving">
       <onentry>

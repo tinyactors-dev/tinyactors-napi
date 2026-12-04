@@ -2,7 +2,7 @@
 // while events keep coming, most of them asleep in SQLite (docs/plan.xml,
 // p2-migrate; translated from tinyactors-cpython/tools/migration.py).
 //
-//     node tools/migration.mjs [--actors N] [--resident R] [--events E] [--datamodel native|quickjs]
+//     node tools/migration.mjs [--actors N] [--resident R] [--events E] [--datamodel node|ecmascript]
 //                              [--sample S] [--seed K]
 //
 // The application's side of migration (README, "Migration"), as a program
@@ -33,7 +33,7 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { compileCharts, Host } from '@tinyactors/node';
-import { BATCH, engine, random, Store } from './store.mjs';
+import { BATCH, datamodelOption, engine, on, random, Store } from './store.mjs';
 
 // tinyactors-cpython/tools/charts/counter-v1.ecmascript.scxml and -v2.
 const V1 = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="counter" initial="s">
@@ -76,13 +76,13 @@ const V2 = `<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamod
 `;
 
 function options(argv) {
-  const given = { actors: 1_000_000, resident: 1000, events: 100_000, sample: 25_000, datamodel: 'native', seed: 1 };
+  const given = { actors: 1_000_000, resident: 1000, events: 100_000, sample: 25_000, datamodel: 'node', seed: 1 };
   for (let i = 0; i < argv.length; i += 2) {
     const name = argv[i].replace(/^--/, '');
     if (!(name in given) || i + 1 >= argv.length) throw new Error(`unknown option ${argv[i]}`);
     given[name] = name === 'datamodel' ? argv[i + 1] : Number(argv[i + 1]);
   }
-  if (!['native', 'quickjs'].includes(given.datamodel)) throw new Error('--datamodel is native or quickjs');
+  datamodelOption(given.datamodel);
   return given;
 }
 
@@ -135,7 +135,7 @@ async function main() {
   const config = {
     system: { maxActors: o.actors + 4 * BATCH, maxEvents: 4096, instanceBytes: 128 * room, stringBytes: 16384 + 16 * room, tracing: false },
   };
-  const compiled = compileCharts([{ name: 'counter.scxml', text: V1 }]);
+  const compiled = compileCharts([{ name: 'counter.scxml', text: on(o.datamodel, V1) }]);
   const host = new Host(compiled, {
     system: 'migration', config, ...engine(o.datamodel), log, migrated, migrationDone, store, resident: o.resident,
   });
@@ -173,7 +173,7 @@ async function main() {
   // 2. migrate, live
   started = performance.now();
   const gets = store.gets;
-  add(host, V2);
+  add(host, on(o.datamodel, V2));
   let regionBoth;
   current.id = host.migrate({ wake: true });
   let live = 0, stalled = 0, before = -1;

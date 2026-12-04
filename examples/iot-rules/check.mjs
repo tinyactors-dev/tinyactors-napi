@@ -2,9 +2,9 @@
 // and how it fills the rule template. Nothing here runs the customer's
 // code: the sandbox does that, later, with its limits.
 //
-// compileCharts checks an uploaded chart's XML, its structure and its
-// JavaScript (with { warningsAsErrors: true } a syntax error refuses it).
-// A template rule's `when` and `message` are checked here first, with the
+// compileCharts checks an uploaded chart's XML and its structure; its
+// JavaScript is the sandbox's, which reports an expression that does not
+// parse as that evaluation's error.execution. A template rule's `when` and `message` are checked here first, with the
 // application's own engine (`new Function` parses a body and runs none of
 // it), so that the customer reads an error about the field they wrote.
 import { compileCharts } from '@tinyactors/node';

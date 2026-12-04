@@ -26,18 +26,16 @@ export class Storefront {
    * @param {object} [options.timing] the cart's timings: replyTimeout and
    *   backoff (delays, '5s', '200ms') and maxAttempts
    * @param {import('@tinyactors/node').SimulatedClock} [options.clock]
-   * @param {'native' | 'quickjs'} [options.datamodel]
    * @param {ConstructorParameters<typeof Link>[0]['fault']} [options.fault]
    * @param {(line: string) => void} [options.trace]
    */
-  constructor({ timing = {}, clock, datamodel, fault, trace } = {}) {
+  constructor({ timing = {}, clock, fault, trace } = {}) {
     this.timing = timing;
     this.link = new Link({ system: STOREFRONT, peer: WAREHOUSE, fault, trace });
     const compiled = compileCharts([{ name: 'cart.scxml', text: CART_CHART }]);
     this.host = new Host(compiled, {
       system: STOREFRONT,
       clock,
-      datamodel,
       transport: this.link.transport,
       ioProcessors: { 'urn:shop:customer': { receive: (send) => this.#notify({ event: send.event, ...send.data }) } },
       log: (entry) => this.logs.push(`${entry.label}: ${entry.text}`),

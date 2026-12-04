@@ -1,7 +1,7 @@
 // The platform's cases on a SimulatedClock: devices and their edge logic,
 // a customer's rule raising and clearing, every hostile and buggy upload
 // reported to its customer without stopping anyone else's rules; then the
-// measurements of measure.mjs at a small size, the same rules on the native
+// measurements of measure.mjs at a small size, the same rules on the "node"
 // datamodel, and the demo of main.mjs. Run by `mise run examples`
 // (`node test.mjs`, `bun test ./test.mjs`).
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { Host, SimulatedClock } from '@tinyactors/node';
 import { escapeXML, image } from './check.mjs';
-import { costPerDevice, holdTimes, nativeEscape, nativeRule, neighbourDelay } from './measure.mjs';
+import { costPerDevice, holdTimes, nodeEscape, nodeRule, neighbourDelay } from './measure.mjs';
 import { run } from './main.mjs';
 import { Platform, SANDBOX } from './platform.mjs';
 
@@ -98,19 +98,14 @@ test('devices: a sample within the deadband is dropped, a malformed one reported
   }
 });
 
-test('uploads that do not compile are refused with the compiler\'s line numbers, and the JavaScript is checked too', async () => {
+test('uploads that do not compile are refused with the compiler\'s line numbers; a template rule\'s JavaScript is checked too', async () => {
   const { platform } = await setup();
   try {
     assert.deepEqual(platform.uploadChart('acme', { file: 'broken.scxml', text: upload('broken.scxml') }).diagnostics, [
       'broken.scxml:8:38: error: XML: expected quoted attribute value',
     ]);
-    // compileCharts parses its JavaScript, at the line and column of the
-    // element (the engine's own message follows: V8's and JavaScriptCore's differ)
+    // the engine's own message follows: V8's and JavaScriptCore's differ
     const where = (diagnostics) => diagnostics.map((d) => d.slice(0, d.indexOf('SyntaxError: ') + 'SyntaxError'.length));
-    assert.deepEqual(where(platform.uploadChart('acme', { file: 'typo.scxml', text: upload('typo.scxml') }).diagnostics), [
-      'typo.scxml:8:5: error: cond: SyntaxError',
-      'typo.scxml:12:7: error: <script>: SyntaxError',
-    ]);
     assert.deepEqual(platform.uploadChart('acme', { file: 'peeker.scxml', text: upload('peeker.scxml') }).diagnostics, [
       'peeker.scxml:5:14: error: src="file:///etc/passwd" requires a resolver',
     ]);
@@ -129,7 +124,7 @@ test('uploads that do not compile are refused with the compiler\'s line numbers,
     assert.deepEqual(platform.addRule('acme', { id: 'overheat', when: 'true' }).diagnostics, ['a rule named overheat exists']);
 
     const rejected = of(platform, 'acme', 'rule.rejected').map((m) => m.rule);
-    assert.deepEqual(rejected, ['broken', 'typo', 'peeker', 'spin', 'x.scxml', 'big.scxml', 'half', 'inject', 'Bad Name', 'overheat']);
+    assert.deepEqual(rejected, ['broken', 'peeker', 'spin', 'x.scxml', 'big.scxml', 'half', 'inject', 'Bad Name', 'overheat']);
     await globexStillAlerts(platform);
   } finally {
     platform.close();
@@ -159,7 +154,7 @@ test('a rule that loops forever is stopped by maxOps, reported and suspended; th
 test('one engine for two rules: a rule that hoards memory makes its neighbour fail, so each rule has a host of its own', async () => {
   // what the platform avoids: two rules' actors in one quickjs host
   const host = new Host([image({ 'hoard.scxml': upload('hoard.scxml') }), image({ 'rolling-average.scxml': upload('rolling-average.scxml') })], {
-    system: 'shared', datamodel: 'quickjs', quickjs: SANDBOX, ioProcessors: { 'urn:iot:alert': { receive: () => {} } },
+    system: 'shared', datamodels: { ecmascript: SANDBOX }, ioProcessors: { 'urn:iot:alert': { receive: () => {} } },
   });
   try {
     const hoard = host.spawn('hoard');
@@ -192,6 +187,21 @@ test('one engine for two rules: a rule that hoards memory makes its neighbour fa
       ['rolling-average', 'alert.raised', 'average 90.0 over 1 readings'],
       ['rolling-average', 'alert.cleared', undefined],
     ]);
+  } finally {
+    platform.close();
+  }
+});
+
+test('an upload whose JavaScript does not parse compiles; the sandbox reports each evaluation until it is suspended', async () => {
+  const { platform } = await setup({ maxErrors: 4 });
+  try {
+    assert.equal(platform.uploadChart('acme', { file: 'typo.scxml', text: upload('typo.scxml') }).ok, true);
+    await readings(platform, 20, 1);
+    // the condition and the script: two error.execution a reading
+    assert.deepEqual(of(platform, 'acme', 'rule.error', 'typo').map((m) => m.count), [2]);
+    await readings(platform, 20, 1);
+    assert.deepEqual(of(platform, 'acme', 'rule.suspended', 'typo').map((m) => m.reason), ['4 errors']);
+    await globexStillAlerts(platform);
   } finally {
     platform.close();
   }
@@ -285,23 +295,23 @@ test('measured: how long a while (true) holds the host, and every host of the th
 });
 
 test('measured: a rule\'s bytes per device in its host\'s region', async () => {
-  const cost = await costPerDevice('quickjs', 200);
+  const cost = await costPerDevice('ecmascript', 200);
   assert.equal(cost.actorsCapacity, 201);
   assert.ok(cost.slabBytes > 0 && cost.slabBytes < 1024, `${cost.slabBytes} B of slab a device`);
   assert.ok(cost.regionPerDevice > 0 && cost.regionPerDevice < 4096, `${cost.regionPerDevice} B of region a device`);
 });
 
-test('the same rules on the native datamodel: one reaches the process, one never stops', async () => {
-  const found = await nativeEscape();
+test('the same rules on the node datamodel: one reaches the process, one never stops', async () => {
+  const found = await nodeEscape();
   assert.equal(found.globals, 'undefined undefined undefined undefined undefined', 'no globals of the process');
   assert.equal(found.escape, `pid ${process.pid}`, 'but the outer realm\'s Function constructor is the process\'s');
-  const spin = await nativeRule('spin', 300);
+  const spin = await nodeRule('spin', 300);
   assert.deepEqual([spin.stopped, spin.killed], [false, true]);
 });
 
 test('main.mjs: a day of the platform on the real clock', async () => {
   const summary = await run({ samples: 30, quiet: true });
   assert.ok(summary.alerts.globex > 0, 'globex got its alerts');
-  assert.deepEqual(summary.suspended.sort(), ['busy', 'hoard', 'nosy', 'rogue', 'spin', 'thrower']);
-  assert.deepEqual(summary.rejected.sort(), ['broken', 'peeker', 'typo']);
+  assert.deepEqual(summary.suspended.sort(), ['busy', 'hoard', 'nosy', 'rogue', 'spin', 'thrower', 'typo']);
+  assert.deepEqual(summary.rejected.sort(), ['broken', 'peeker']);
 });

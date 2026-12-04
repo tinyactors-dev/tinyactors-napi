@@ -45,7 +45,7 @@ version that was approved, and that no other document is.
 | [`admin.mjs`](admin.mjs) | the admin view: every document's states and variables, as functions, as a table and as an HTTP endpoint |
 | [`xml.mjs`](xml.mjs) | a small XML reader for the archive's records |
 | [`main.mjs`](main.mjs) | a day at the desk on the real clock: bots that read their queue from the admin view and act on it |
-| [`test.mjs`](test.mjs) | each rule above on a `SimulatedClock`, on both datamodels, the admin view, and the day of `main.mjs` |
+| [`test.mjs`](test.mjs) | each rule above on a `SimulatedClock`, the admin view, and the day of `main.mjs` |
 
 ## The tinyactors features it uses, and why
 
@@ -75,14 +75,12 @@ version that was approved, and that no other document is.
   chart-level `<script>`: `ms()` turns the SLA's milliseconds into a
   delay, `legalFirst(amount, threshold)` holds the threshold rule, and
   `metadataXML(document)` writes the archive's record, escaping what it
-  puts in. They are made once for the chart, not per document, so they
-  see no document's variables by name: each takes what it reads as
-  arguments, and the documents stay small enough to hibernate.
+  puts in. They are made once for the chart, not per document, and each
+  takes what it reads as arguments.
 - **XML in sends:** the archive I/O processor gets `<content
   expr="metadataXML({...})"/>`, the record as XML text, which the application
   parses (`xml.mjs`) and stores as a file. Inline XML `<content>` is
-  static, so it cannot hold a document's values; and inline XML sent to
-  the application differs between the datamodels (below, "Surprises").
+  static, so it cannot hold a document's values.
 - **I/O processors:** `urn:approval:notify` tells people what happened
   (a review started, changes requested, an SLA breached, a verdict
   refused, the outcome); `urn:approval:archive` is `async`, so its send
@@ -102,8 +100,12 @@ version that was approved, and that no other document is.
   (`hostStats`) on a port of its own (0: a free one). The bots of
   `main.mjs` read their work queue from the same view.
 - **A `SimulatedClock`** in the test, so 48-hour SLAs take no time.
-- **Both datamodels:** the test runs every case on the native datamodel
-  and on quickjs; `main.mjs --datamodel quickjs` runs the day on quickjs.
+- **A portable chart** (`datamodel="ecmascript"`, QuickJS): the
+  document's logic is its own (the threshold rule, the SLA's delay, its
+  XML record, in the chart's helpers) and its values are plain data, so
+  it runs sandboxed on the host's default datamodel and the same in any
+  host or binding. The application's part, notifications and the
+  archive, is behind the I/O processors.
 
 ## What an admin can see, and what not
 
@@ -142,7 +144,7 @@ From `tinyactors-napi`, after `mise run build`:
 
 ```sh
 node examples/document-approval/main.mjs              # or: bun examples/document-approval/main.mjs
-node examples/document-approval/main.mjs --documents 30 --seed 7 --datamodel quickjs --sla-ms 200 --out /tmp/desk
+node examples/document-approval/main.mjs --documents 30 --seed 7 --sla-ms 200 --out /tmp/desk
 ```
 
 It prints the admin endpoint's address, the admin view read over HTTP
@@ -158,7 +160,7 @@ node examples/document-approval/test.mjs
 bun test ./examples/document-approval/test.mjs
 ```
 
-The cases run on a `SimulatedClock` on both datamodels, and the last runs
+The cases run on a `SimulatedClock`, and the last runs
 `main.mjs`'s day on the real clock with a few documents. All of it takes
 about a second and a half.
 
@@ -175,7 +177,7 @@ Recorded in [`docs/log.xml`](../../docs/log.xml):
 - `l-p4-examples-approval-xml-content`: inline XML `<content>` sent to an
   I/O processor was an `XMLNode` on the native datamodel and could not be
   read on quickjs (`TA_ERROR_INVALID`). Fixed in the binding and in core:
-  both datamodels give its XML text. The chart still writes its record,
+  both datamodels gave its XML text. The chart still writes its record,
   which holds the document's variables, as text.
 - `l-p4-examples-approval-context-null`: `actorContext` read `null` for
   an `undefined` variable, and for every variable before the first turn.

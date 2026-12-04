@@ -1,7 +1,7 @@
 // Every operation at two population sizes: a gate against accidentally
 // quadratic work (docs/plan.xml, p2-scale).
 //
-//     node tools/scale.mjs [--actors N] [--datamodel native|quickjs] [--scenario hibernated|resident|all]
+//     node tools/scale.mjs [--actors N] [--datamodel node|ecmascript] [--scenario hibernated|resident|all]
 //                          [--samples S] [--min-ms M] [--attempts A] [--json FILE]
 //
 // Each operation of the API is timed on a host holding N actors and on one
@@ -49,11 +49,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Address, compileCharts, compileSystem, Host, SimulatedClock, StaleError, TinyactorsError } from '@tinyactors/node';
-import { BATCH, engine, random, Store } from './store.mjs';
+import { BATCH, datamodelOption, engine, on, random, Store } from './store.mjs';
 
 /** The most the cost at 2N may be of the cost at N. */
 export const FACTOR = 1.5;
-/** Actors in memory at most in the hibernated scenario, besides the invokers. */
+/** Actors in memory at most in the hibernated scenario (the invokers hibernate
+ * too: their services run on while they sleep). */
 const RESIDENT = 1000;
 
 /** Operations whose cost grows with the population because of core, each
@@ -141,7 +142,7 @@ const FILES = { 'counter.scxml': COUNTER(1), 'invoker.scxml': INVOKER, 'blip.scx
 
 function options(argv) {
   const given = {
-    actors: 2_000_000, 'resident-actors': 0, datamodel: 'native', scenario: 'all', samples: 5, 'min-ms': 200, attempts: 2,
+    actors: 2_000_000, 'resident-actors': 0, datamodel: 'node', scenario: 'all', samples: 5, 'min-ms': 200, attempts: 2,
     json: '', child: '', seed: 1,
   };
   for (let i = 0; i < argv.length; i += 2) {
@@ -149,7 +150,7 @@ function options(argv) {
     if (!(name in given) || i + 1 >= argv.length) throw new Error(`unknown option ${argv[i]}`);
     given[name] = typeof given[name] === 'number' ? Number(argv[i + 1]) : argv[i + 1];
   }
-  if (!['native', 'quickjs'].includes(given.datamodel)) throw new Error('--datamodel is native or quickjs');
+  datamodelOption(given.datamodel);
   if (!['hibernated', 'resident', 'all'].includes(given.scenario)) throw new Error('--scenario is hibernated, resident or all');
   return given;
 }
@@ -373,7 +374,7 @@ async function hibernated(o, results, failures) {
   const migrationsDone = { count: 0, failed: 0 };
 
   const room = RESIDENT + 2 * I + Q + 16 * BATCH;
-  const events = 16384 + Q + (o.datamodel === 'quickjs' ? room : 0);
+  const events = 16384 + Q + (o.datamodel === 'ecmascript' ? room : 0);
   const config = {
     telemetry: {}, // metrics(), and trace.end with something to end
     system: {
@@ -392,7 +393,7 @@ async function hibernated(o, results, failures) {
     },
   });
   {
-    const compiled = compileCharts([{ name: 'echo.scxml', text: ECHO }]);
+    const compiled = compileCharts([{ name: 'echo.scxml', text: on(o.datamodel, ECHO) }]);
     other.addImage(compiled.image);
     compiled.close();
   }
@@ -411,7 +412,7 @@ async function hibernated(o, results, failures) {
     migrationDone: (result) => { migrationsDone.count++; migrationsDone.failed += result.failed.length; },
   };
   host = new Host([], { system: 'scale', config, ...handlers });
-  const compiled = compileSystem({ name: 'system.xml', text: SYSTEM }, { resolver: (b, source) => FILES[source] });
+  const compiled = compileSystem({ name: 'system.xml', text: SYSTEM }, { resolver: (b, source) => on(o.datamodel, FILES[source]) });
   const segment = host.addImage(compiled.image);
   compiled.close();
   const counter = host.chart('counter');
@@ -694,7 +695,7 @@ async function hibernated(o, results, failures) {
 
   // migration of one session at a time, to version 2
   {
-    const v2 = compileCharts([{ name: 'counter.scxml', text: COUNTER(2) }]);
+    const v2 = compileCharts([{ name: 'counter.scxml', text: on(o.datamodel, COUNTER(2)) }]);
     host.addImage(v2.image);
     v2.close();
   }
@@ -790,7 +791,7 @@ async function residentScenario(o, results, failures) {
   // no pools sized: the segment grows from core's defaults as the actors come
   const config = { system: { tracing: false } };
   const host = new Host([], { system: 'scale', config, ...handlers });
-  const compiled = compileSystem({ name: 'system.xml', text: SYSTEM }, { resolver: (b, source) => FILES[source] });
+  const compiled = compileSystem({ name: 'system.xml', text: SYSTEM }, { resolver: (b, source) => on(o.datamodel, FILES[source]) });
   host.addImage(compiled.image);
   compiled.close();
   const counter = host.chart('counter');
@@ -943,7 +944,7 @@ async function residentScenario(o, results, failures) {
   // snapshot and restore, then every actor of the last restored host moved
   // to version 2 (per actor): one population in memory at a time
   await snapshots(host, config, handlers, clock, total, o, async (restored) => {
-    const v2 = compileCharts([{ name: 'counter.scxml', text: COUNTER(2) }]);
+    const v2 = compileCharts([{ name: 'counter.scxml', text: on(o.datamodel, COUNTER(2)) }]);
     restored.addImage(v2.image);
     v2.close();
     const moving = await elapsed(async () => {

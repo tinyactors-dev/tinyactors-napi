@@ -29,12 +29,12 @@ node failed: error.communication after-exit
 ```
 
 `mise run remote-python --rounds 10` plays longer, and `mise run
-remote-python --test` runs the test (`test.mjs`) under node and bun, on
-both of the Node host's datamodels; `mise run test` runs it too.
+remote-python --test` runs the test (`test.mjs`) under node and bun;
+`mise run test` runs it too.
 
 ## What happens
 
-- `charts/ping.scxml` (Node, ECMAScript) sends `ping` with nested data to
+- `charts/ping.scxml` (Node, a portable `"ecmascript"` chart) sends `ping` with nested data to
   `tinyactors://py/@pong`. `charts/pong.scxml` (Python, the `"python"`
   datamodel) answers each one to `_event.origin` with a computed result:
   the count plus one, the trail with `"py"` added, the sum of the numbers.
@@ -51,6 +51,15 @@ both of the Node host's datamodels; `mise run test` runs it too.
 - Then the Python process is killed. The connection closes, and the Node
   actor's next ping finds no peer: the transport calls `send.fail()`, and
   the actor gets `error.communication`.
+
+## Which kind of chart, and why
+
+The Node system's `ping` is a **portable chart** (`datamodel="ecmascript"`):
+it has no script, its values are plain data, and its logic is its states,
+so it runs sandboxed on QuickJS, the Node host's default datamodel, and
+would run the same in any binding. The Python system's `pong` is a
+**runtime chart** (`datamodel="python"`), as the Python side of the
+example shows: its values are Python's.
 
 ## The wire
 
@@ -87,7 +96,7 @@ the host does and does not do.
 | `python_system.py` | the Python system: a `tinyactors.Host` under `async with`, its transport and the server, standard library only |
 | `remote.mjs` | the Node system (`startNode`), the wire's framing, and `startPython`, which starts the other process |
 | `run.mjs` | the conversation (`converse`) and the demo that prints it |
-| `test.mjs` | the test: the conversation on each datamodel, its cases checked |
+| `test.mjs` | the test: the conversation, its cases checked |
 | `charts/` | the two charts |
 
 To run it without mise, build both bindings, then point `PYTHON` at a

@@ -68,7 +68,7 @@ async function restoreCost(snapshot, sessions) {
 }
 
 test(`a restore costs per session at 200,000 sessions at most ${FACTOR} times what it costs at 10,000`, async () => {
-  if (DATAMODEL !== 'native') return; // quickjs's state is restored by core, in one call
+  if (DATAMODEL !== 'node') return; // quickjs's state is restored by core, in one call
   const sizes = [10_000, 200_000];
   const snapshots = [];
   for (const sessions of sizes) snapshots.push(await snapshotOf(sessions));

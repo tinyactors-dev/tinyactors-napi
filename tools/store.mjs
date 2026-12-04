@@ -6,12 +6,27 @@
 
 export const BATCH = 256;
 
-/** A gate's Host options for `datamodel`: on quickjs, no memory limit. A
+/** The datamodels a gate runs on: `node` (the application's engine) and
+ * `ecmascript` (QuickJS). */
+export const DATAMODELS = ['node', 'ecmascript'];
+
+/** A gate's `--datamodel`, refused unless it is one of DATAMODELS. */
+export function datamodelOption(datamodel) {
+  if (!DATAMODELS.includes(datamodel)) throw new Error(`--datamodel is ${DATAMODELS.join(' or ')}`);
+  return datamodel;
+}
+
+/** A gate's Host options for `datamodel`: on QuickJS, no memory limit. A
  * gate measures what a population costs, so the engine's heap is what it
  * reads, not what it bounds: its full runs keep far more resident than
- * quickjs's default limit (1 GiB) is sized for. */
+ * QuickJS's default limit (1 GiB) is sized for. */
 export function engine(datamodel) {
-  return datamodel === 'quickjs' ? { datamodel, quickjs: { memoryLimit: Number.MAX_SAFE_INTEGER } } : { datamodel };
+  return { datamodels: { [datamodel]: datamodel === 'ecmascript' ? { memoryLimit: Number.MAX_SAFE_INTEGER } : {} } };
+}
+
+/** A gate's chart, written for `ecmascript`, declaring `datamodel` instead. */
+export function on(datamodel, text) {
+  return text.replaceAll('datamodel="ecmascript"', `datamodel="${datamodel}"`);
 }
 
 // A seeded generator (mulberry32), so a run is the same run again.

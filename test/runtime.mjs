@@ -12,8 +12,8 @@ const processOf = globalThis.process;
 
 export const runtime = globalThis.Bun ? 'bun' : processOf?.versions?.node ? 'node' : 'browser';
 
-/** The datamodel under test: "native" unless the runner names another. */
-export const datamodel = page?.datamodel ?? processOf?.env?.TA_NAPI_DATAMODEL ?? 'native';
+/** The datamodel under test: "node" unless the runner names another ("ecmascript"). */
+export const datamodel = page?.datamodel ?? processOf?.env?.TA_NAPI_DATAMODEL ?? 'node';
 
 /** Whether the package under test is @tinyactors/wasm: a page's runner
  * runs it only; node and bun are told by the test task (TA_NAPI_PACKAGE,

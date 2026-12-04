@@ -96,6 +96,13 @@ export async function shapes(): Promise<bigint> {
   const compiled = compileDir(new URL('./charts/', 'file:///app/'));
   const host = new Host(compiled, options);
   const again = Host.restore(host.snapshot(), [compiled], options);
+  const priced = new Host(compiled, {
+    system: 'shop',
+    datamodels: { node: {} },
+    modules: { pricing: { total(this: { discount: number }, items: { price: number }[]) { return items.length - this.discount; } } },
+  });
+  // @ts-expect-error a module is an object of functions
+  new Host(compiled, { system: 'shop', modules: { pricing: 7 } });
   const store = new SQLiteStore(':memory:');
   const order: Actor = host.spawn('order', { name: 'first', params: { total: 0 } });
   const same: Actor = host.actor('first');
@@ -107,6 +114,6 @@ export async function shapes(): Promise<bigint> {
   // @ts-expect-error spawn takes a chart's name or a ChartRef
   host.spawn(7);
   const json: string = Address.fromName('types', 'a').toJSON();
-  console.log(json, same.equals(order), event, data, all.length, donedata, store, again, functionProcessor, noSystem);
+  console.log(json, same.equals(order), event, data, all.length, donedata, store, again, priced, functionProcessor, noSystem);
   return order.id;
 }

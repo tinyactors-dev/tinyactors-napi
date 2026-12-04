@@ -1,6 +1,6 @@
 {
   "name": "@tinyactors/node",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "SCXML statecharts as actors on the tinyactors host, from Node.js and Bun (a Node-API addon)",
   "keywords": [
     "actor",
@@ -31,7 +31,8 @@
       "tinyactors-wasm": "./wasm/index.mjs",
       "default": "./index.mjs"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./mcp-tools.json": "./mcp-tools.json"
   },
   "files": [
     "index.mjs",
@@ -40,7 +41,8 @@
     "README.md",
     "LICENSE",
     "docs/guide",
-    "docs/values.md"
+    "docs/values.md",
+    "mcp-tools.json"
   ],
   "imports": {
     "#direct": {

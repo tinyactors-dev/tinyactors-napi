@@ -17,8 +17,11 @@
 // detached them (byteLength 0); nothing the application holds is one.
 import { TinyactorsError } from './errors.mjs';
 
-// The module the package ships, beside its entries.
-const BUNDLED = new URL('../tinyactors.wasm', import.meta.url);
+// The module the package ships, beside its entries: its URL is made only
+// when it is loaded, since a bundler may leave import.meta.url undefined
+// (wrangler's, for a Cloudflare Worker) for an application that gives
+// init() its module.
+const bundled = () => new URL('../tinyactors.wasm', import.meta.url);
 
 const TA_OK = 0;
 const TA_ERROR_EXECUTION = -1;
@@ -43,7 +46,7 @@ const NODE_FS = 'node:fs/promises';
 async function compileModule(source) {
   if (source instanceof WebAssembly.Module) return source;
   if (source === undefined || source instanceof URL || typeof source === 'string') {
-    const url = source === undefined ? BUNDLED : new URL(source, import.meta.url);
+    const url = source === undefined ? bundled() : new URL(source, import.meta.url);
     if (url.protocol === 'file:') {
       const { readFile } = await import(/* @vite-ignore */ /* webpackIgnore: true */ NODE_FS);
       return WebAssembly.compile(await readFile(url));

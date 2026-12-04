@@ -294,9 +294,9 @@ lit
 - **Close every host**, in a `finally` or the test framework's teardown.
   A host on a `SimulatedClock` arms no timer, so a forgotten one does not
   keep the test process alive, but it holds its memory until collected.
-- **Test against both datamodels** if the charts will run on quickjs in
-  production: give the host `datamodel: 'quickjs'` in a second run
-  ([The quickjs sandbox](quickjs.md)).
+- **Test with the limits of production:** an `"ecmascript"` chart runs
+  on QuickJS, so give the test's host the `datamodels: { ecmascript:
+  {...} }` limits production uses ([The quickjs sandbox](quickjs.md)).
 - **Start from a prepared world** with a [snapshot](snapshots.md): set a
   host up once, take `host.snapshot()`, and `Host.restore` it at the
   start of each test.

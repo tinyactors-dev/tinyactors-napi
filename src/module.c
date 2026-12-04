@@ -35,6 +35,30 @@ ta_allocator ta_napi_allocator(napi_env env) {
     return (ta_allocator){env, ta_napi_allocator_alloc, ta_napi_allocator_free};
 }
 
+/* The binding's own blocks, counted on their way to the given allocator
+ * (addon.h, ta_napi_counted); free is given the size, so no header. */
+static void *ta_napi_counted_alloc(void *context, size_t size, size_t align) {
+    ta_napi_counted *counted = (ta_napi_counted *)context;
+    void *block = counted->given.alloc(counted->given.context, size, align);
+    if (block != NULL) {
+        counted->bytes += size;
+        counted->blocks++;
+        if (counted->bytes > counted->peak) counted->peak = counted->bytes;
+    }
+    return block;
+}
+
+static void ta_napi_counted_free(void *context, void *ptr, size_t size) {
+    if (ptr == NULL) return;
+    ta_napi_counted *counted = (ta_napi_counted *)context;
+    counted->given.free(counted->given.context, ptr, size);
+    counted->bytes -= size;
+}
+
+ta_allocator ta_napi_counted_allocator(ta_napi_counted *counted) {
+    return (ta_allocator){counted, ta_napi_counted_alloc, ta_napi_counted_free};
+}
+
 void ta_napi_arena_release(ta_growable_arena *arena, ta_growable_arena_mark mark, size_t cap) {
     ta_growable_arena_release(arena, mark);
     if (ta_growable_arena_position(arena).chunk == NULL && arena->reserved > cap)
@@ -64,7 +88,7 @@ napi_status ta_napi_arities(napi_env env, napi_value object, const ta_napi_arity
  * views' (effects.c). */
 static const ta_napi_arity ta_napi_exported_arities[] = {
     {"encode", 1},         {"decode", 1}, {"decodeTraces", 1}, {"compileCharts", 2}, {"compileSystem", 2}, {"encodeHTTPPost", 1},
-    {"parseHTTPRequest", 1}, {"Host", 2},   {"Address", 1},       {NULL, 0},
+    {"parseHTTPRequest", 1}, {"Host", 2},   {"Address", 1},       {"readSnapshot", 1}, {NULL, 0},
 };
 static const ta_napi_arity ta_napi_host_static_arities[] = {{"restore", 3}, {NULL, 0}};
 static const ta_napi_arity ta_napi_host_arities[] = {
@@ -74,6 +98,9 @@ static const ta_napi_arity ta_napi_host_arities[] = {
 };
 static const ta_napi_arity ta_napi_address_static_arities[] = {{"fromSession", 2}, {"fromName", 2}, {NULL, 0}};
 static const ta_napi_arity ta_napi_clock_arities[] = {{"increment", 1}, {NULL, 0}};
+static const ta_napi_arity ta_napi_snapshot_arities[] = {
+    {"request", 2}, {NULL, 0},
+};
 
 static napi_status ta_napi_module_arities(napi_env env, napi_value exports) {
     napi_value host, address, clock, prototype;
@@ -84,6 +111,10 @@ static napi_status ta_napi_module_arities(napi_env env, napi_value exports) {
     if (status == napi_ok) status = ta_napi_arities(env, prototype, ta_napi_host_arities);
     if (status == napi_ok) status = napi_get_named_property(env, exports, "Address", &address);
     if (status == napi_ok) status = ta_napi_arities(env, address, ta_napi_address_static_arities);
+    napi_value snapshot;
+    if (status == napi_ok) status = napi_get_reference_value(env, ta_napi_instance_of(env)->snapshot, &snapshot);
+    if (status == napi_ok) status = napi_get_named_property(env, snapshot, "prototype", &prototype);
+    if (status == napi_ok) status = ta_napi_arities(env, prototype, ta_napi_snapshot_arities);
     if (status == napi_ok) status = napi_get_named_property(env, exports, "SimulatedClock", &clock);
     if (status == napi_ok) status = napi_get_named_property(env, clock, "prototype", &prototype);
     if (status == napi_ok) status = ta_napi_arities(env, prototype, ta_napi_clock_arities);
@@ -230,7 +261,6 @@ static void ta_napi_instance_finalize(napi_env env, void *data, void *hint) {
     if (instance->turn != NULL) napi_delete_reference(env, instance->turn);
     if (instance->compiled != NULL) napi_delete_reference(env, instance->compiled);
     if (instance->compile_error != NULL) napi_delete_reference(env, instance->compile_error);
-    if (instance->checker != NULL) napi_delete_reference(env, instance->checker);
     if (instance->resolve_error != NULL) napi_delete_reference(env, instance->resolve_error);
     napi_ref references[] = {instance->address, instance->send,   instance->entry, instance->migrated, instance->rejected,
                              instance->invocation, instance->crashed, instance->started, instance->start_failed,
@@ -304,6 +334,7 @@ static napi_value ta_napi_module_init(napi_env env, napi_value exports) {
     if (napi_define_properties(env, exports, sizeof properties / sizeof properties[0], properties) != napi_ok ||
         ta_napi_host_define(env, exports) != napi_ok || ta_napi_loop_define(env, exports) != napi_ok ||
         ta_napi_compile_define(env, exports) != napi_ok || ta_napi_address_define(env, exports) != napi_ok ||
+        ta_napi_snapshot_define(env, exports) != napi_ok ||
         ta_napi_effects_define(env, exports) != napi_ok || ta_napi_http_define(env, exports) != napi_ok ||
         ta_napi_module_arities(env, exports) != napi_ok)
         return NULL;

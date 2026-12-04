@@ -88,8 +88,9 @@ Chrome and Edge 114, Firefox 119 and Safari 16.4. Only Chromium (141) is
 tested.
 
 **The Content Security Policy.** The module needs `'wasm-unsafe-eval'` in
-`script-src`. The native datamodel evaluates your charts' expressions and
-scripts as JavaScript, so it needs `'unsafe-eval'` as well:
+`script-src`. A runtime chart (`datamodel="browser"` or `"node"`)
+evaluates its expressions and scripts as JavaScript in your engine, so it
+needs `'unsafe-eval'` as well:
 
 ```text
 Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'
@@ -98,11 +99,12 @@ Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'
 Without `'unsafe-eval'`, under a `sandbox` policy without
 `allow-same-origin`, or with Trusted Types enforced
 (`require-trusted-types-for 'script'`, which guards string evaluation even
-with `'unsafe-eval'`), `new Host(...)` throws `TinyactorsError` with
-`TA_ERROR_UNSUPPORTED`, its message naming the directive, and
-`compileCharts` skips its check of the charts' JavaScript syntax (it
-parses with the same constructor). The quickjs sandbox is the datamodel
-for such a page ([The quickjs sandbox](#the-quickjs-sandbox)).
+with `'unsafe-eval'`), `addImage` (and `new Host` with charts) throws
+`TinyactorsError` with `TA_ERROR_UNSUPPORTED` for each runtime chart, its
+message naming the chart and the directive, and a host given `modules`
+is refused at its creation. Portable charts (`datamodel="ecmascript"`)
+run on such a page, their `.mjs` modules from the image, nothing fetched
+([The quickjs sandbox](#the-quickjs-sandbox)).
 
 ## Bytes are Uint8Arrays
 
@@ -131,7 +133,7 @@ tea omNza3VjdGVhY3F0eQI=
 
 ## The quickjs sandbox
 
-`datamodel: 'quickjs'` works as it does in `@tinyactors/node`: the charts
+The `ecmascript` datamodel works as it does in `@tinyactors/node`: the charts
 run on quickjs-ng, inside the package's module, with the same limits,
 realms, hibernation, migration and snapshots
 ([the quickjs sandbox](quickjs.md)). It evaluates no chart text with
@@ -139,16 +141,22 @@ your engine, so it needs only `'wasm-unsafe-eval'`: it is the datamodel
 for a page whose policy forbids `'unsafe-eval'`, and for charts you do
 not trust.
 
+**The runtime datamodel is `"browser"` and `"node"`.** `datamodels:
+{browser: {}}` registers your engine's datamodel under both names, so a
+chart written for `@tinyactors/node` (`datamodel="node"`) runs here
+unchanged, beside charts that declare `datamodel="browser"`; give
+`browser` or `node`, not both. The host's `modules` serve both.
+
 ```js
 import { Host } from '@tinyactors/wasm';
 
-const host = new Host([], { system: 'rules', datamodel: 'quickjs', quickjs: { maxOps: 10000 } });
-console.log(host.quickjsHeapBytes > 0);
+const host = new Host([], { system: 'rules', datamodels: { ecmascript: { maxOps: 10000 } } });
+console.log(host.quickjsHeapBytes); // no engine until the first chart is added
 host.close();
 ```
 
 ```output
-true
+0
 ```
 
 quickjs is in the one module every page downloads: 378 KiB with brotli
@@ -172,31 +180,30 @@ sandbox. Its realm is the host's own, made at its first chart:
 | Node.js, Bun | a `node:vm` context, as in `@tinyactors/node` |
 
 Each session is a scope object in that realm, as in `@tinyactors/node`,
-and a script's top-level declarations mean what they mean there
-([Writing charts](charts.md#scripts)): a chart-level script's
-`function`s are the chart's helpers, made once, a top-level `var` is a
-variable of the session, and `let`, `const` and `class` at a script's top
-level are refused. Scripts and expressions run as strict code, so an
-assignment to a name nobody declared is the script's `error.execution`,
-never a variable of the realm:
+and a `<script>` is a function body there too
+([Writing charts](charts.md#scripts)): what it declares is its run's own,
+and a session's state is its `<data>`. Scripts and expressions run as
+strict code, so an assignment to a name nobody declared is the script's
+`error.execution`, never a variable of the realm:
 
 ```js
 import { compileCharts, Host } from '@tinyactors/wasm';
 
-const chart = (name, script) => `
+const chart = (name, data) => `
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="${name}" initial="s">
-  <script>${script}</script>
+       datamodel="browser" name="${name}" initial="s">
+  <datamodel>${data}</datamodel>
   <state id="s">
-    <transition event="visit"><script>visits = next(visits)</script><log expr="'${name}: ' + visits"/></transition>
+    <onentry><script>visits = 0;</script></onentry>
+    <transition event="visit"><script>function next(n) { return n + 1; } visits = next(visits)</script><log expr="'${name}: ' + visits"/></transition>
     <transition event="error.execution"><log expr="'${name}: ' + _event.data.message.split(':')[0]"/></transition>
   </state>
 </scxml>`;
 const compiled = compileCharts([
-  { name: 'declared.scxml', text: chart('declared', 'var visits = 0; function next(n) { return n + 1; }') },
-  { name: 'undeclared.scxml', text: chart('undeclared', 'visits = 0; function next(n) { return n + 1; }') },
+  { name: 'declared.scxml', text: chart('declared', '<data id="visits"/>') },
+  { name: 'undeclared.scxml', text: chart('undeclared', '') },
 ]);
-const host = new Host(compiled, { system: 'web', log: (entry) => console.log(entry.text) });
+const host = new Host(compiled, { system: 'web', datamodels: { browser: {} }, log: (entry) => console.log(entry.text) });
 compiled.close();
 
 const declared = host.spawn('declared');

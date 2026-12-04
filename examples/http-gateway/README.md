@@ -38,7 +38,7 @@ the rules a real gateway has to get right:
 | [`gateway.mjs`](gateway.mjs) | the application: the HTTP server, the host, the I/O processors the chart sends to, the export of telemetry |
 | [`world.mjs`](world.mjs) | the upstream service and a fake OTLP collector, both HTTP servers on port 0 |
 | [`main.mjs`](main.mjs) | a busy second: clients faster than their plans allow, at an upstream that is slow and flaky |
-| [`test.mjs`](test.mjs) | each tricky case over real HTTP, the charts on a `SimulatedClock`, on both datamodels |
+| [`test.mjs`](test.mjs) | each tricky case over real HTTP, the charts on a `SimulatedClock` |
 
 The routes: `POST /sessions` with an `x-api-key` header logs in (`201`
 with `{ token, plan, limits }`, `403` for an unknown key); `DELETE
@@ -85,8 +85,12 @@ as spawn params, and the chart enforces them.
   own trace seed; the test sets `system.traceSeed` to reproduce its ids.
 - **A `SimulatedClock`** in the test: the 2 s timeouts, the 30 s expiry
   and the refills take no time, while the HTTP around them is real.
-- **Both datamodels:** the test runs every case on the native datamodel
-  and on quickjs.
+- **A portable chart** (`datamodel="ecmascript"`, QuickJS): a session's
+  logic is its own (its token bucket, its table of requests in flight,
+  kept by `<assign>` and small `<script>`s), and its values are plain
+  data, so it runs sandboxed on the host's default datamodel. The
+  application's part, HTTP and the upstream, is behind the I/O
+  processors.
 
 ## Run it
 

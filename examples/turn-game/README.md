@@ -121,7 +121,7 @@ it out of the handler first, so the demo rarely sees one.
 | [`feed.mjs`](feed.mjs) | the spectator feed: drops duplicates, records rewinds |
 | [`server.mjs`](server.mjs) | the server as a child process, over its standard input and output |
 | [`main.mjs`](main.mjs) | a tournament of bots against a server killed with SIGKILL and started again |
-| [`test.mjs`](test.mjs) | each case on a `SimulatedClock` on both datamodels, and a small `main.mjs` |
+| [`test.mjs`](test.mjs) | each case on a `SimulatedClock`, and a small `main.mjs` |
 
 ## The tinyactors features it uses, and why
 
@@ -150,8 +150,12 @@ it out of the handler first, so the demo rarely sees one.
   players' records.
 - **`host.now()`** for the journal's times: the host's clock, on which a
   snapshot's time is too.
-- **Both datamodels**: the charts keep only plain values (no `Date`, no
-  `let` in scripts), which a snapshot writes on either.
+- **Portable charts** (`datamodel="ecmascript"`, QuickJS): the lobby, the
+  matches and the players keep their own logic (a board, whose turn it
+  is, a rating, a queue kept by small `<script>`s) and plain values, so
+  they run sandboxed on the host's default datamodel, and a snapshot
+  written by one host restores in another. The application's part, the
+  journal, the checkpoints and the matchmaker, is outside the charts.
 
 ## Surprises
 
@@ -171,7 +175,7 @@ From `tinyactors-napi`, after `mise run build`:
 
 ```sh
 node examples/turn-game/main.mjs                    # or: bun examples/turn-game/main.mjs
-node examples/turn-game/main.mjs --recovery lose --datamodel quickjs --players 12 --seconds 8 --crashes 5
+node examples/turn-game/main.mjs --recovery lose --players 12 --seconds 8 --crashes 5
 ```
 
 Eight bots play for four seconds against a server killed three times:
@@ -181,7 +185,7 @@ crash 1: restored in 19 ms; 7 inputs replayed, 0 lost; matchmaker restarted 2 ti
 crash 2: restored in 17 ms; 2 inputs replayed, 0 lost; matchmaker restarted 2 times
 crash 3: restored in 19 ms; 4 inputs replayed, 0 lost; matchmaker restarted 2 times
 
-37 matches in 4437 ms on the native datamodel, recovery replay: 25 won, 12 drawn, 0 forfeited
+37 matches in 4437 ms, recovery replay: 25 won, 12 drawn, 0 forfeited
 players: ada 3-2-5 (1079), bob 3-2-4 (1016), cy 2-3-4 (1037), dee 4-3-2 (1114), eve 3-4-2 (1081), fay 5-3-1 (1060), gus 3-5-1 (1029), hal 2-3-5 (1056)
 feed: 354 messages, 10 duplicates dropped, 0 rewound (0 matches)
 last server: 12 checkpoints, 0 snapshots refused and retried
@@ -202,7 +206,7 @@ node examples/turn-game/test.mjs
 bun test ./examples/turn-game/test.mjs
 ```
 
-Each case runs on both datamodels on a `SimulatedClock`; a crash there is
+Each case runs on a `SimulatedClock`; a crash there is
 `server.crash()`, which drops the host without closing it. The cases: a
 match to its end, with the checkpoint refused in the handler and retried;
 a turn timer across a restore; the matchmaker restarted and given the

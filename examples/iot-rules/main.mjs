@@ -12,11 +12,11 @@
 // --measure prints how long a `while (true) {}` holds the host and what a
 // rule costs per device; with --default-max-ops it also measures the
 // engine's default limit, which takes about half a minute. --compare runs
-// the hostile rules on the native datamodel.
+// the hostile rules on the "node" datamodel.
 import { readdirSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import { parseArgs } from 'node:util';
-import { costPerDevice, holdTimes, nativeEscape, nativeRule, neighbourDelay } from './measure.mjs';
+import { costPerDevice, holdTimes, nodeEscape, nodeRule, neighbourDelay } from './measure.mjs';
 import { Platform, SANDBOX } from './platform.mjs';
 
 /** A small seeded generator (mulberry32), so a run can be repeated. */
@@ -147,7 +147,7 @@ async function measure({ defaultMaxOps }) {
     }
   }
   console.log(`another customer's alert waited ${(await neighbourDelay(SANDBOX)).toFixed(1)} ms behind it`);
-  for (const datamodel of ['quickjs', 'native']) {
+  for (const datamodel of ['ecmascript', 'node']) {
     for (const declaring of [false, true]) {
       const cost = await costPerDevice(datamodel, 2000, { declaring });
       console.log(`${datamodel}${declaring ? ', a script that declares' : ''}: per device ${cost.regionPerDevice} B of region ` +
@@ -157,13 +157,13 @@ async function measure({ defaultMaxOps }) {
 }
 
 async function compare() {
-  const found = await nativeEscape();
-  console.log(`nosy on native: globals ${found.globals}; escape: ${found.escape} (this process is ${process.pid})`);
-  const spin = await nativeRule('spin', 2000);
-  console.log(`spin on native: ${spin.stopped ? 'stopped' : 'still running after 2 s, killed'}`);
+  const found = await nodeEscape();
+  console.log(`nosy on node: globals ${found.globals}; escape: ${found.escape} (this process is ${process.pid})`);
+  const spin = await nodeRule('spin', 2000);
+  console.log(`spin on node: ${spin.stopped ? 'stopped' : 'still running after 2 s, killed'}`);
   const start = performance.now();
-  const hoard = await nativeRule('hoard', 60_000, { heapMB: 128 });
-  console.log(`hoard on native: ${hoard.stopped ? 'stopped' : hoard.killed ? 'still running after 60 s, killed' : `the process ended (${hoard.signal ?? `exit ${hoard.code}`}) after ${((performance.now() - start) / 1000).toFixed(1)} s: ${hoard.error}`}`);
+  const hoard = await nodeRule('hoard', 60_000, { heapMB: 128 });
+  console.log(`hoard on node: ${hoard.stopped ? 'stopped' : hoard.killed ? 'still running after 60 s, killed' : `the process ended (${hoard.signal ?? `exit ${hoard.code}`}) after ${((performance.now() - start) / 1000).toFixed(1)} s: ${hoard.error}`}`);
 }
 
 if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {

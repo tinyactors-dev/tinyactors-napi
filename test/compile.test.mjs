@@ -191,63 +191,34 @@ test('a compile result never closed is freed by its finalizer', async () => {
   equal(collected, 20, 'results collected');
 });
 
-test('compileCharts parses each expression and script: a syntax error is a warning at its line, an error with warningsAsErrors', () => {
-  const text = [
-    '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="typo" initial="s">',
-    '  <datamodel><data id="limit" expr="3"/></datamodel>',
-    '  <state id="s">',
-    '    <transition event="reading" cond="_event.data.value &gt; limit)" target="s"/>',
-    '    <transition event="other"><script>',
-    '      var ok = 1;',
-    '      let x = ;',
-    '    </script></transition>',
-    '    <transition event="fine" cond="_event.data.value > limit;"><assign location="limit" expr="limit + 1"/></transition>',
-    '  </state>',
-    '</scxml>'].join('\n');
-  const compiled = compileCharts([{ name: 'typo.scxml', text }]);
-  const found = compiled.diagnostics.filter((d) => /SyntaxError/.test(d.message));
+test('compileCharts reports what core\'s compiler reports: a syntax error in an expression or a script compiles, and is its evaluation\'s error.execution', async () => {
+  const text = scxml('typo', `
+  <datamodel><data id="limit" expr="3"/><data id="errors" expr="0"/></datamodel>
+  <state id="s">
+    <transition event="reading" cond="_event.data.value &gt; limit)" target="taken"/>
+    <transition event="other"><script>let x = ;</script></transition>
+    <transition event="error.execution"><assign location="errors" expr="errors + 1"/></transition>
+    <transition event="count" cond="errors === 2" target="counted"/>
+  </state>
+  <state id="taken"/>
+  <state id="counted"/>`);
+  const compiled = compileCharts([{ name: 'typo.scxml', text }], { warningsAsErrors: true });
+  equal(compiled.diagnostics.length, 0, 'no diagnostic: core\'s compiler parses no ECMAScript');
+  const host = new Host(compiled, { ...CONFIG, ...ENGINE });
   compiled.close();
-  equal(found.length, 2, 'two of them');
-  const [cond, script] = found;
-  equal([cond.severity, cond.file, cond.line].join(), 'warning,typo.scxml,4', 'the condition');
-  if (!/^cond: SyntaxError: /.test(cond.message)) throw new Error(cond.message);
-  equal([script.severity, script.line].join(), 'warning,7', 'the script, at its own line');
-  if (!/^<script>: SyntaxError: /.test(script.message)) throw new Error(script.message);
-  let error;
-  try { compileCharts([{ name: 'typo.scxml', text }], { warningsAsErrors: true }); } catch (caught) { error = caught; }
-  equal(error instanceof CompileError, true, 'a CompileError');
-  equal(error.diagnostics.filter((d) => d.severity === 'error' && /SyntaxError/.test(d.message)).length, 2, 'both, as errors');
-  if (!/^typo\.scxml:4:\d+: error: cond: SyntaxError: /.test(error.message)) throw new Error(error.message);
+  try {
+    const actor = host.spawn('typo');
+    actor.send('reading', { value: 5 });
+    actor.send('other');
+    actor.send('count');
+    await host.idle();
+    equal((await actor.state()).value, 'counted', 'two error.execution events, the bad condition\'s transition not taken');
+  } finally {
+    host.close();
+  }
   let refused;
   try { compileCharts([{ name: 'typo.scxml', text }], 'strict'); } catch (caught) { refused = caught; }
   equal(refused instanceof TypeError, true, 'options are an object');
-});
-
-test('compileCharts reports a script\'s top-level declarations at the script\'s line: let, const and class refused, var a variable, both naming <data>', () => {
-  const text = [
-    '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript" name="declares" initial="s">',
-    '  <script>',
-    '    function helper(x) { return x + 1; }',
-    '    var total = 0;',
-    '  </script>',
-    '  <state id="s">',
-    '    <transition event="go"><script>const LIMIT = 2; { let local = 1; }</script></transition>',
-    '    <transition event="fine"><script>function local() {} for (let i = 0; i &lt; 2; i++) total = helper(total);</script></transition>',
-    '  </state>',
-    '</scxml>'].join('\n');
-  const compiled = compileCharts([{ name: 'declares.scxml', text }]);
-  const found = compiled.diagnostics.filter((d) => /declares/.test(d.message)).sort((a, b) => a.line - b.line);
-  compiled.close();
-  equal(found.map((d) => [d.severity, d.line].join()).join('|'), 'warning,2|warning,7', 'the var, then the const, each at its script');
-  equal(found[0].message, '<script>: a <script> declares var total at its top level, which the native "ecmascript" datamodel ' +
-    'makes a variable of the session: declare it with <data id="total"/> instead', 'the var');
-  equal(found[1].message, '<script>: a <script> declares LIMIT with let, const or class at its top level, which the native ' +
-    '"ecmascript" datamodel refuses (the script is error.execution): declare it with <data id="LIMIT"/> instead', 'the const');
-  let error;
-  try { compileCharts([{ name: 'declares.scxml', text }], { warningsAsErrors: true }); } catch (caught) { error = caught; }
-  equal(error instanceof CompileError, true, 'a CompileError');
-  equal(error.diagnostics.filter((d) => d.severity === 'error' && /declares/.test(d.message)).length, 2, 'both, as errors');
-  if (!/^declares\.scxml:\d+:\d+: error: <script>: a <script> declares /.test(error.message)) throw new Error(error.message);
 });
 
 await run();

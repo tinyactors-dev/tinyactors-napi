@@ -1,4 +1,4 @@
-// The native "ecmascript" datamodel of @tinyactors/wasm (docs/browser.md,
+// The "node" datamodel of @tinyactors/wasm (docs/browser.md,
 // "The native datamodel without node:vm"; the addon's src/datamodel/,
 // translated): the vtable's entries, which wasm/src/datamodel.c forwards
 // to the import ta_web.datamodel, done in JavaScript with the host's realm
@@ -11,14 +11,12 @@
 // Where a chart evaluates: a scope object per session, made by the chart's
 // constructor in the host's realm, and each expression one function of
 // the scope, compiled at its first evaluation, sloppy outside (`with
-// (scope)`) and strict inside: the addon's code path. What a chart's
-// scripts declare is asked of the engine by the kit (realm.js, `script`):
-// a chart-level script's functions are the chart's helpers, on its scopes'
-// prototype; a script's top-level vars are the session's variables; its
-// let, const and class are refused, the script's error.execution.
+// (scope)`) and strict inside: the addon's code path. A <script>,
+// chart-level or not, is compiled the same way, as a function body: what
+// it declares is its run's own, and a session's state is its <data>.
 import * as cbor from './cbor.mjs';
 import { TinyactorsError } from './errors.mjs';
-import { application, makeRealm } from './realms.mjs';
+import { application, makeRealm, policyRefusal } from './realms.mjs';
 
 // The entries (wasm/src/datamodel.c).
 const DM = {
@@ -32,7 +30,10 @@ const TA_ERROR_STATE = -6, TA_ERROR_UNSUPPORTED = -7;
 const NIL = 0xFFFFFFFF;
 const FAILURE_NONE = 0, FAILURE_EXCEPTION = 1;
 // TA_EXPRESSION_* (tinyactors/image.h)
-const KIND = { CONDITION: 1, VALUE: 2, LOCATION: 3, SCRIPT: 4, STRING: 5, CONTENT: 6, ITEM: 7, GLOBAL_SCRIPT: 8 };
+const KIND = { CONDITION: 1, VALUE: 2, LOCATION: 3, SCRIPT: 4, STRING: 5, CONTENT: 6, ITEM: 7, GLOBAL_SCRIPT: 8, MODULE: 9 };
+
+// Why a "node" chart that declares a portable module is refused (the addon's ta_napi_module_refusal).
+const MODULE_REFUSAL = 'a `.mjs` file is a portable module of an `"ecmascript"` chart; a `"node"` chart gets its modules from the host\'s `modules`';
 const TYPES = ['platform', 'internal', 'external'];
 const EVENT_FIELDS = ['name', 'type', 'sendid', 'origin', 'origintype', 'invokeid', 'data', 'raw'];
 const SPACE = /[ \t\n\r]/;
@@ -87,6 +88,7 @@ export class NativeDatamodel {
     this.evaluating = -1; // the chart slot of the session evaluating, for In()
     this.current = -1; // the slot of the session evaluating
     this.attachError = null; // why the last chart was refused at attach
+    this.modules = undefined; // the host's modules, checked (realm.js), installed in the realm when it is made
   }
 
   // The host's pointer and arena: during the host's making (a restore
@@ -99,7 +101,12 @@ export class NativeDatamodel {
   kit() { return this.ensureRealm().kit; }
 
   ensureRealm() {
-    if (this.realm === null) this.realm = makeRealm((state) => this.in(state));
+    if (this.realm === null) {
+      this.realm = makeRealm((state) => this.in(state));
+      if (this.modules !== undefined) {
+        this.realm.kit.install(this.modules, () => (this.current >= 0 ? this.sessions[this.current] : undefined), application());
+      }
+    }
     return this.realm;
   }
 
@@ -185,6 +192,7 @@ export class NativeDatamodel {
     }
     this.failed = false;
     const outer = this.evaluating, current = this.current;
+    this.evaluating = this.current = -1; // session() names the entry's session
     try {
       return this.dispatch(entry, slot) ?? TA_OK;
     } catch (error) {
@@ -292,12 +300,22 @@ export class NativeDatamodel {
     return info;
   }
 
+  // Refuses the chart being attached: core reads why from the output room
+  // and writes it into the chart's error, after its name
+  // (wasm/src/datamodel.c).
+  refuseChart(reason) {
+    this.putText(reason);
+    throw new Refused(TA_ERROR_UNSUPPORTED, reason);
+  }
+
   attach(slot) {
     const [index, segment, binding] = this.words(3);
+    const policy = policyRefusal(); // under a policy that refuses it, no chart text is compiled
+    if (policy !== null) this.refuseChart(policy);
     const realm = this.ensureRealm();
     const chart = {
       slot, index, segment, binding, expressions: [], getters: [], setters: [], names: [], invokeids: [], origins: [],
-      leading: [], scripts: [], Scope: undefined, data: [],
+      leading: [], Scope: undefined, data: [],
     };
     const pointer = this.pointer;
     const dataCount = this.fn.ta_web_chart_data_count(pointer, slot);
@@ -308,31 +326,19 @@ export class NativeDatamodel {
     }
     const count = this.fn.ta_web_chart_expression_count(pointer, slot);
     const names = chart.data.map((d) => d.id);
-    const scripts = [];
     for (let e = 0; e < count; e++) {
       const info = this.expressionOf(chart, e);
-      if (info === null) continue;
-      if (info.kind === KIND.ITEM) {
-        const item = trim(info.source);
-        if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(item) && !names.includes(item)) names.push(item);
-      } else if (info.kind === KIND.SCRIPT || info.kind === KIND.GLOBAL_SCRIPT) scripts.push([e, info]);
+      if (info !== null && info.kind === KIND.MODULE) this.refuseChart(`\`${info.source}\` (line ${info.line}): ${MODULE_REFUSAL}`);
+      if (info === null || info.kind !== KIND.ITEM) continue;
+      const item = trim(info.source);
+      if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(item) && !names.includes(item)) names.push(item);
     }
-    // the scripts, as the kit runs them: the vars they declare are the
-    // session's, a chart-level script's functions the chart's helpers
-    const helpers = [];
-    for (const [e, info] of scripts) {
-      const found = realm.kit.script(info.source);
-      if (found === null) continue; // it does not parse: its evaluation's SyntaxError
-      const [functions, vars, refusal, head, tail] = found;
-      if (refusal !== undefined) {
-        chart.scripts[e] = refusal;
-        continue;
-      }
-      chart.scripts[e] = [head, tail];
-      names.push(...vars);
-      if (info.kind === KIND.GLOBAL_SCRIPT && functions.length) helpers.push([info.source, functions]);
+    try {
+      chart.Scope = realm.kit.shape(names);
+    } catch (error) {
+      // a module named like a declared name, a system variable or a global
+      this.refuseChart(String(error?.message ?? error));
     }
-    chart.Scope = realm.kit.shape(names, helpers);
     this.charts[slot] = chart;
     return TA_OK;
   }
@@ -465,20 +471,17 @@ export class NativeDatamodel {
     if (info === null) throw new Error('no such expression');
     if (info.kind === KIND.CONTENT) return this.content(info.source);
     if (info.kind === KIND.SCRIPT || info.kind === KIND.GLOBAL_SCRIPT) {
-      if (chart.getters[e] === undefined && typeof chart.scripts[e] === 'string') chart.getters[e] = chart.scripts[e];
-      const [head, tail] = Array.isArray(chart.scripts[e]) ? chart.scripts[e] : SHARED_SCRIPT;
-      return this.compiled(chart.getters, e, () => head + info.source + tail)(session);
+      return this.compiled(chart.getters, e, () => SHARED_SCRIPT[0] + info.source + SHARED_SCRIPT[1])(session);
     }
     return this.compiled(chart.getters, e, () => SHARED_VALUE[0] + trimmed(info.source) + SHARED_VALUE[1])(session);
   }
 
   // The compiled function of `e` in `cache`, compiled in the realm at its
   // first use; null kept when it did not compile, so it is not compiled
-  // again; a string is a refusal, thrown at each evaluation.
+  // again.
   compiled(cache, e, source) {
     const kept = cache[e];
     if (kept === null) throw new this.realm.global.Error('the expression did not compile');
-    if (typeof kept === 'string') throw new this.realm.global.Error(kept);
     if (kept !== undefined) return kept;
     let made;
     try {
@@ -750,6 +753,7 @@ export class NativeDatamodel {
   serialize(slot) {
     this.state.reason = '';
     const session = this.session(slot, false);
+    const chart = this.chartOf(slot);
     const [names, values] = this.stored(session);
     const vars = {};
     for (let i = 0; i < names.length; i++) {
@@ -767,7 +771,7 @@ export class NativeDatamodel {
     module.scoped(scratch, () => {
       let written;
       try {
-        written = cbor.write(module, scratch, { vars, event }, { realms: true });
+        written = cbor.write(module, scratch, { chart: [chart.segment, chart.index], vars, event }, { realms: true });
       } catch (error) {
         if (error instanceof TinyactorsError && error.status === 'TA_ERROR_NO_MEMORY') throw new Refused(TA_ERROR_NO_MEMORY, error.message);
         // which value: the variable it names, else _event
@@ -782,7 +786,10 @@ export class NativeDatamodel {
 
   // A session from a blob serialize wrote, for its chart now: its
   // variables (all of them kept in its link's init until the first event
-  // or migrate takes them) and its _event.
+  // or migrate takes them) and its _event. A blob its chart wrote (its
+  // "chart", or none: one written before blobs named their chart) that
+  // holds a name the chart does not declare is refused, the reason naming
+  // it.
   deserialize(slot) {
     const words = this.words(8);
     const chart = this.charts[words[0]];
@@ -793,18 +800,27 @@ export class NativeDatamodel {
     }
     const system = this.systemOf(words);
     this.keepStrings(system[2].map(([type]) => type));
-    const session = this.revive(slot, { chart, link: this.realm.kit.system(...system), vars: state.vars, init: state.vars });
+    const written = state.chart;
+    const own = written === undefined || (Array.isArray(written) && written[0] === chart.segment && written[1] === chart.index);
+    const session = this.revive(slot, { chart, link: this.realm.kit.system(...system), vars: state.vars, init: state.vars, own });
     this.eventIn(session, slot, chart, state.event);
     return TA_OK;
   }
 
   // A session made again (a wake, a restore): its variables set, the blob's
-  // all kept in its link's init for migrate.
-  revive(slot, { chart, link, vars, init }) {
+  // all kept in its link's init for migrate. State its chart wrote (`own`)
+  // that holds a name the chart does not declare is refused, the reason
+  // naming it.
+  revive(slot, { chart, link, vars, init, own }) {
     const session = this.make(slot, chart, link, init);
+    const undeclared = this.realm.kit.restore(session, vars);
+    if (undeclared !== undefined && own) {
+      const refused = new Refused(TA_ERROR_INVALID, undeclared);
+      refused.reason = undeclared;
+      throw refused;
+    }
     this.grow(slot);
     this.meta.set([chart.slot, NIL, NIL, NIL], 4 * slot);
-    this.realm.kit.restore(session, vars);
     this.sessions[slot] = session;
     return session;
   }
@@ -977,7 +993,12 @@ export class NativeDatamodel {
       for (const name of Object.keys(row[3])) {
         Object.defineProperty(vars, name, { value: valueOf(row[3][name]), enumerable: true, writable: true, configurable: true });
       }
-      const session = this.revive(slot, { chart, link: kit.system(system[0], system[1], system[2]), vars, init });
+      let session;
+      try {
+        session = this.revive(slot, { chart, link: kit.system(system[0], system[1], system[2]), vars, init, own: true });
+      } catch (error) {
+        throw error instanceof Refused ? invalid(error.message) : error;
+      }
       this.eventIn(session, slot, chart, valueOf(row[4]));
     }
     for (const row of values) {

@@ -8,7 +8,7 @@
 // spectators saw.
 //
 //   node examples/turn-game/main.mjs [--players N] [--seconds S] [--crashes C]
-//        [--recovery replay|lose] [--datamodel native|quickjs] [--turn-ms MS] [--checkpoint-ms MS]
+//        [--recovery replay|lose] [--turn-ms MS] [--checkpoint-ms MS]
 //        [--seed S] [--dir DIR]
 import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
@@ -47,8 +47,8 @@ function completing(board, mark) {
 /** The game server's process: inputs go to it a line each, and wait in
  * `outbox` while it is down. */
 class ServerProcess {
-  constructor({ dir, datamodel, recovery, turnMs, checkpointMs, onMessage }) {
-    this.args = [new URL('./server.mjs', import.meta.url).pathname, '--dir', dir, '--datamodel', datamodel,
+  constructor({ dir, recovery, turnMs, checkpointMs, onMessage }) {
+    this.args = [new URL('./server.mjs', import.meta.url).pathname, '--dir', dir,
       '--recovery', recovery, '--turn-ms', String(turnMs), '--checkpoint-ms', String(checkpointMs)];
     this.onMessage = onMessage;
     this.outbox = [];
@@ -90,7 +90,7 @@ class ServerProcess {
 /** Plays a tournament and answers what happened, with `wrong` listing
  * every player whose record on the server differs from the results the
  * spectators saw. */
-export async function run({ players = 8, seconds = 3, crashes = 2, recovery = 'replay', datamodel = 'native', turnMs = 250, checkpointMs = 1000, seed = 1, dir } = {}) {
+export async function run({ players = 8, seconds = 3, crashes = 2, recovery = 'replay', turnMs = 250, checkpointMs = 1000, seed = 1, dir } = {}) {
   const next = random(seed);
   dir ??= mkdtempSync(join(tmpdir(), 'turn-game-'));
   const feed = new SpectatorFeed();
@@ -98,7 +98,7 @@ export async function run({ players = 8, seconds = 3, crashes = 2, recovery = 'r
   const errors = [];
   const readies = [];
   const server = new ServerProcess({
-    dir, datamodel, recovery, turnMs, checkpointMs,
+    dir, recovery, turnMs, checkpointMs,
     onMessage: (message) => {
       if (message.type === 'feed') feed.publish(message.message);
       else if (message.type === 'report') replies.shift()?.(message);
@@ -239,7 +239,6 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
       seconds: { type: 'string', default: '4' },
       crashes: { type: 'string', default: '3' },
       recovery: { type: 'string', default: 'replay' },
-      datamodel: { type: 'string', default: 'native' },
       'turn-ms': { type: 'string', default: '250' },
       'checkpoint-ms': { type: 'string', default: '1000' },
       seed: { type: 'string', default: '1' },
@@ -248,7 +247,7 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
   });
   const result = await run({
     players: Number(values.players), seconds: Number(values.seconds), crashes: Number(values.crashes),
-    recovery: values.recovery, datamodel: values.datamodel, turnMs: Number(values['turn-ms']), checkpointMs: Number(values['checkpoint-ms']), seed: Number(values.seed), dir: values.dir,
+    recovery: values.recovery, turnMs: Number(values['turn-ms']), checkpointMs: Number(values['checkpoint-ms']), seed: Number(values.seed), dir: values.dir,
   });
   const { feed, report, wrong, recoveries } = result;
   const results = [...feed.results().values()];
@@ -257,7 +256,7 @@ if (import.meta.main ?? process.argv[1] === new URL(import.meta.url).pathname) {
     console.log(`crash ${n + 1}: restored in ${ready.ms} ms; ${ready.stats.replayed} inputs replayed, ${ready.stats.lost} lost; ` +
       `matchmaker restarted ${ready.stats.restarts} times`);
   }
-  console.log(`\n${results.length} matches in ${result.ms} ms on the ${values.datamodel} datamodel, recovery ${values.recovery}: ` +
+  console.log(`\n${results.length} matches in ${result.ms} ms, recovery ${values.recovery}: ` +
     `${count('win')} won, ${count('draw')} drawn, ${count('forfeit')} forfeited`);
   console.log(`players: ${Object.entries(report.players).map(([name, p]) => `${name} ${p.wins}-${p.losses}-${p.draws} (${p.rating})`).join(', ')}`);
   console.log(`feed: ${feed.messages.length} messages, ${feed.duplicates} duplicates dropped, ${feed.rewinds.length} rewound ` +

@@ -37,7 +37,7 @@ customers upload, which the platform runs for them without trusting it.
 | [`platform.mjs`](platform.mjs) | the application: the fleet's host, one sandboxed host per rule, routing, reports, audits, suspension |
 | [`check.mjs`](check.mjs) | what the platform checks in an upload before compiling it (its name, a template rule's fields), and the template's filling |
 | [`uploads/`](uploads/) | customers' charts: two good ones, and one for each way a rule goes wrong |
-| [`measure.mjs`](measure.mjs), [`native-rule.mjs`](native-rule.mjs) | the measurements below, and the rules on the native datamodel |
+| [`measure.mjs`](measure.mjs), [`node-rule.mjs`](node-rule.mjs) | the measurements below, and the rules on the `"node"` datamodel |
 | [`main.mjs`](main.mjs) | three customers on the real clock, one of them uploading every file of `uploads/` |
 | [`test.mjs`](test.mjs) | every case, on a `SimulatedClock` |
 
@@ -46,7 +46,7 @@ customers upload, which the platform runs for them without trusting it.
 | Upload | What it does | What its customer sees | What everyone else sees |
 |---|---|---|---|
 | [`broken.scxml`](uploads/broken.scxml) | XML that is not well formed | `broken.scxml:8:38: error: XML: expected quoted attribute value` at upload | nothing |
-| [`typo.scxml`](uploads/typo.scxml) | JavaScript that does not parse | `typo.scxml:8:5: error: cond: SyntaxError: ...` and one for its script, at upload (`compileCharts` with `warningsAsErrors`) | nothing |
+| [`typo.scxml`](uploads/typo.scxml) | JavaScript that does not parse | `error.execution` for its condition and its script at each reading, then suspended | nothing |
 | [`peeker.scxml`](uploads/peeker.scxml) | `<data src="file:///etc/passwd">` | `peeker.scxml:5:14: error: src="file:///etc/passwd" requires a resolver` | nothing |
 | [`spin.scxml`](uploads/spin.scxml) | a loop that never ends | `error.execution` for each reading, then the rule suspended after 3 | each reading held up about 50 ms |
 | [`hoard.scxml`](uploads/hoard.scxml) | fills a variable until memory runs out | `error.execution`, then suspended | nothing: the memory was its own engine's |
@@ -57,14 +57,15 @@ customers upload, which the platform runs for them without trusting it.
 | [`busy.scxml`](uploads/busy.scxml) | sends itself an event, forever | the rule suspended for its fuel | its host interleaves with theirs until the audit |
 
 A template rule whose condition or message does not parse is refused at
-upload the same way (`when:1:1: error: SyntaxError: ...`), and one that
+upload (`when:1:1: error: SyntaxError: ...`): the platform checks the
+fields it fills in with `new Function`, before it compiles. One that
 tries to close the template's attribute (`true" target="..."`) is just
 text in it, which does not parse either.
 
 ## The tinyactors features it uses, and why
 
 - **The quickjs datamodel with `maxOps` and `memoryLimit`**
-  (`datamodel: 'quickjs'`, `quickjs: SANDBOX` in
+  (`datamodels: { ecmascript: SANDBOX }` in
   [`platform.mjs`](platform.mjs)): the customers' code runs in an engine
   of its own, with no I/O and no way to the process, and an evaluation
   that runs past its checks or its memory is stopped and becomes
@@ -77,8 +78,14 @@ text in it, which does not parse either.
   and not on the platform. A host costs about 580 KB resident with its
   first segment, so a rule's sandbox is affordable; the per-device cost is
   below.
-- **A host on the native datamodel for the fleet**: the device chart is
-  the platform's code, and native is what trusted charts run on.
+- **Which kind of chart, and why.** Every chart here is
+  `datamodel="ecmascript"`, a portable chart, which runs on QuickJS. The
+  rules must: QuickJS is the sandbox, and each rule's host registers the
+  ecmascript datamodel alone (`datamodels: { ecmascript: SANDBOX }`), so
+  no upload can name `"node"` and run in the application's engine. The
+  fleet's device chart is the platform's own code, trusted, but its logic
+  is its own (a reading's streaks in its `<data>`) and calls none of the
+  application's, so it stays portable too, on the host's default.
 - **I/O processors** (`urn:iot:telemetry`, `urn:iot:alert`): a device's
   reading and a rule's alert are sends with no answer. The alert's
   handler takes the rule from the host it belongs to, so a rule's
@@ -121,13 +128,15 @@ us for `while (true) {}`, 250 us for `spin.scxml`'s `while
 (_event.data.value !== null) {}`, which reads a property in each round.
 So:
 
-| Loop | `maxOps: 200` (this platform) | the engine's default, 1,000,000 |
+| Loop | `maxOps: 200` (this platform) | `maxOps: 1,000,000` (the engine's default when measured) |
 |---|---|---|
 | `while (true) {}` | 5.4 ms (node), 5.3 ms (bun) | 26.6 s (node), 25.9 s (bun) |
 | `spin.scxml`'s loop | 49 ms (node), 48 ms (bun) | 256 s (node, once; 50, 529 and 5074 ms at 200, 2000 and 20,000) |
 
-The host runs on the thread every host of the process shares, so while a
-rule spins nothing else runs: another customer's alert, sent at the same
+The engine's default is now 10,000 checks, a hundredth of that: about
+0.27 s for `while (true) {}` and 2.6 s for `spin.scxml`'s loop by the
+same costs per check. The host runs on the thread every host of the
+process shares, so while a rule spins nothing else runs: another customer's alert, sent at the same
 moment, waited 54 to 73 ms. With the default it would wait minutes; that
 is the number to set `maxOps` against, and why the platform suspends a
 rule after 3 errors. A regular expression that backtracks exponentially,
@@ -140,26 +149,27 @@ device, 2000 devices, from `hostStats` and the process:
 
 | Rule | region per device | of it, slab in use | resident per device (node, bun) |
 |---|---|---|---|
-| quickjs, the template | 283 B | 115 B | 1.4 to 2.5 KB, 3.8 to 4.3 KB |
-| quickjs, the template plus `<script>var unit = 'C';</script>` | 283 B | 115 B | 63 KB, 62 KB |
-| native, the template | 283 B | 115 B | 1.0 to 2.2 KB, 4.1 to 4.6 KB |
-| native, plus the same script | 287 B | 115 B | the template's (2.4 KB, 0.9 KB in one run, 2026-11-19): `unit` is a variable of the session |
+| quickjs, the template | 287 B | 115 B | 2.1 KB, 3.0 KB |
+| quickjs, the template plus `<script>var unit = 'C';</script>` | 287 B | 115 B | 2.9 KB, 1.8 KB |
+| node, the template | 287 B | 115 B | 1.4 KB, 4.2 KB |
+| node, plus the same script | 287 B | 115 B | 3.1 KB, 1.8 KB |
+
+(`main.mjs --measure`, 2026-12-04: Intel Xeon @ 2.30GHz, 4 CPUs, Linux
+6.18; node 22.23.5 and bun 1.4.4, one run each.)
 
 The region is what `hostStats` counts (`regionBytes` of a host sized
 for the devices, less one sized for one actor; `slabBytes.used`), and it
 is the same for both datamodels: the rule's state and strings in core.
 The engine's own heap is not in core's counters (`host.quickjsHeapBytes`
 reads it), so resident is the process's growth, which varies between
-runs. A rule whose script declares a name gets an engine
-context per device on quickjs, 62 KB (the native datamodel makes a
-top-level `var` a variable of the session, which costs no context), so a rule with that one `var` over
-130 devices fills an 8 MB `memoryLimit` by itself. The platform's limit
-is per rule, so it is the customer's rule that fails, but the customer
-pays a context for every device their rule watches.
+runs, and between runtimes more than between the rows. A rule whose
+script declares a name no longer costs an engine context per device on
+quickjs (63 KB a device when the table was first measured, 2026-11-19):
+in this run it costs what the template does, within that variation.
 
-## Why the rules do not run on the native datamodel
+## Why the rules do not run on the "node" datamodel
 
-The same uploads on a native host (`node examples/iot-rules/main.mjs
+The same uploads on a `"node"` host (`node examples/iot-rules/main.mjs
 --compare`):
 
 - **`nosy.scxml` reaches the process.** Its `process`, `require` and
@@ -178,7 +188,7 @@ The same uploads on a native host (`node examples/iot-rules/main.mjs
   JavaScript heap out of memory`, after 0.3 s with a 128 MB heap); under
   bun it was still growing after 60 s.
 
-So a native chart is code the application trusts, as much as its own
+So a `"node"` chart is code the application trusts, as much as its own
 modules. quickjs is the datamodel for code it does not.
 
 ## What the platform cannot tell its customers
@@ -205,8 +215,9 @@ Recorded in `docs/log.xml` with `example="iot-rules"`:
   milliseconds" for `maxOps: 10_000` is 260 ms to 2.5 s. Fixed in the
   guide, which gives these measurements and recommends values.
 - `l-p4-examples-iot-syntax-unchecked`: `compileCharts` did not parse a
-  chart's JavaScript. Fixed: it reports a syntax error as a warning, an
-  error with `{ warningsAsErrors: true }`, which the platform passes.
+  chart's JavaScript. It did for a while; since ADR 0022 it reports only
+  the compiler's diagnostics, the same in every binding, and the sandbox
+  reports an expression that does not parse as `error.execution`.
 - `l-p4-examples-iot-error-reason`: nothing said why an evaluation failed.
   Fixed: `error.execution` carries `{ reason, message }`.
 - `l-p4-examples-iot-invoke-crash`: a sandboxed chart's `<invoke>` of an
@@ -241,6 +252,6 @@ bun test ./examples/iot-rules/test.mjs
 ```
 
 The cases run on a `SimulatedClock`; the measurements run at a small
-size, the native datamodel's spin in a child process killed after 300
+size, the `"node"` datamodel's spin in a child process killed after 300
 ms, and the last case runs `main.mjs` on the real clock. All of it takes
 about a second and a half.

@@ -11,10 +11,8 @@
      After maxRetries failures in a row the subscription is cancelled.
 
      A coupon halves the price of the next couponCycles renewals. This
-     version stamps when it was applied as a Date (couponAppliedAt), which
-     the native datamodel cannot write out: until its last discounted
-     renewal clears the stamp, such a subscription can be neither
-     hibernated nor migrated. Version 2 keeps a number. -->
+     version stamps when it was applied as a Date (couponAppliedAt);
+     version 2 keeps a number. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
        datamodel="ecmascript" name="subscription" initial="subscription">
   <datamodel>

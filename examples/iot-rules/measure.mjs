@@ -1,6 +1,6 @@
 // The measurements the README states: how long a `while (true) {}` holds
 // the host, what a rule costs per device, and what the same rules do on
-// the native datamodel. `main.mjs --measure` and `--compare` print them;
+// the "node" datamodel. `main.mjs --measure` and `--compare` print them;
 // test.mjs runs small versions of each.
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ export async function holdTimes(sandbox, runs = 3, { loop = 'spin' } = {}) {
   // spin.scxml's loop reads a property in each round; 'empty' is the
   // quickjs guide's `while (true) {}`
   const spin = loop === 'empty' ? upload('spin.scxml').replace('while (_event.data.value !== null) {}', 'while (true) {}') : upload('spin.scxml');
-  const host = new Host(image({ 'spin.scxml': spin }), { system: 'hold', datamodel: 'quickjs', quickjs: sandbox });
+  const host = new Host(image({ 'spin.scxml': spin }), { system: 'hold', datamodels: { ecmascript: sandbox } });
   const session = host.spawn('spin');
   await host.idle();
   const times = [];
@@ -60,6 +60,12 @@ export async function neighbourDelay(sandbox) {
   return delay;
 }
 
+/** A chart's text declaring the runtime's "node" datamodel: the same
+ * ECMAScript, run in this process's engine, as no customer's rule is. */
+export function onNode(text) {
+  return text.replace(/\sdatamodel="ecmascript"/, ' datamodel="node"');
+}
+
 /** The bytes a template rule costs per device it watches, from the rule
  * host's counters: `devices` actors, one reading each. The region is
  * sized up front (`maxActors`), so its growth is the actors' own, not a
@@ -71,8 +77,10 @@ export async function costPerDevice(datamodel, devices = 1000, { declaring = fal
   let text = fillTemplate(TEMPLATE, { id: 'overheat', when: "reading.metric === 'temp' && reading.value > 80", message: "'hot: ' + reading.value" });
   // a chart-level script that declares a name: a context per actor
   if (declaring) text = text.replace('</datamodel>', "</datamodel>\n  <script>var unit = 'C';</script>");
+  if (datamodel === 'node') text = onNode(text);
   const ruleHost = (maxActors) => new Host(image({ 'overheat.scxml': text }), {
-    system: 'cost', config: { system: { maxActors } }, clock, datamodel, ...(datamodel === 'quickjs' ? { quickjs: { maxOps: 200, memoryLimit: 1 << 30 } } : {}),
+    system: 'cost', config: { system: { maxActors } }, clock,
+    datamodels: datamodel === 'ecmascript' ? { ecmascript: { maxOps: 200, memoryLimit: 1 << 30 } } : { node: {} },
     ioProcessors: { 'urn:iot:alert': { receive: () => {} } },
   });
   // the region of a host sized for one actor, against one sized for all
@@ -103,13 +111,13 @@ export async function costPerDevice(datamodel, devices = 1000, { declaring = fal
   };
 }
 
-/** The nosy rule (uploads/nosy.scxml) on the native datamodel: what its
- * alert found. On native it reaches the process. */
-export async function nativeEscape() {
+/** The nosy rule (uploads/nosy.scxml) on the "node" datamodel: what its
+ * alert found. On "node" it reaches the process. */
+export async function nodeEscape() {
   const found = [];
-  const host = new Host(image({ 'nosy.scxml': upload('nosy.scxml') }), {
-    system: 'native-nosy',
-    datamodel: 'native',
+  const host = new Host(image({ 'nosy.scxml': onNode(upload('nosy.scxml')) }), {
+    system: 'node-nosy',
+    datamodels: { node: {} },
     ioProcessors: { 'urn:iot:alert': { receive: (send) => found.push({ ...send.data }) } },
   });
   host.send(host.spawn('nosy'), 'reading', { device: 'd', metric: 'temp', value: 1, seq: 1 });
@@ -118,16 +126,16 @@ export async function nativeEscape() {
   return found[0];
 }
 
-/** An upload on the native datamodel, in a child process
- * (native-rule.mjs): answers whether the rule's evaluation ended within
+/** An upload on the "node" datamodel, in a child process
+ * (node-rule.mjs): answers whether the rule's evaluation ended within
  * `waitMs`, and how the child ended (killed after `waitMs`). No limit
  * stops the spin: the thread is lost. The hoard runs until the engine's
  * heap is exhausted, which ends the process: `heapMB` caps Node.js's heap
  * so that it comes soon (Bun takes no such flag). */
-export function nativeRule(name, waitMs, { heapMB } = {}) {
+export function nodeRule(name, waitMs, { heapMB } = {}) {
   return new Promise((resolve, reject) => {
     const flags = heapMB && !process.versions.bun ? [`--max-old-space-size=${heapMB}`] : [];
-    const script = new URL('./native-rule.mjs', import.meta.url).pathname;
+    const script = new URL('./node-rule.mjs', import.meta.url).pathname;
     const child = spawn(process.execPath, [...flags, script, name], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     let errors = '';

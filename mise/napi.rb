@@ -14,9 +14,21 @@ module NodeAPI
   # Core's amalgamation, built from tinyactors-core's sources into this
   # project's own build/ (AGENTS.md, "Tasks").
   CORE_BUILD = BUILD.join('core')
+  # The MCP tool catalog of the core this package builds (tinyactors-core/mcp/tools.json),
+  # copied beside package.json by the build and shipped as @tinyactors/node/mcp-tools.json.
+  MCP_CATALOG = ROOT.join('../tinyactors-core/mcp/tools.json').expand_path
+  MCP_CATALOG_COPY = ROOT.join('mcp-tools.json')
   # The objects the addon links, and the addon itself, which lib/direct.mjs loads.
   OBJECTS = BUILD.join('objects')
   ADDON = BUILD.join('tinyactors.node')
+  # ta-layout, core's tools/layout/layout.c built against the same
+  # amalgamation: the region ta_system_layout carves for an image and a
+  # config, which the memory example's test checks its core column with
+  # (docs/proposals/memory-accounting.md, O2). A program, not the addon:
+  # the C library is its own to call.
+  LAYOUT_SOURCE = ROOT.join('../tinyactors-core/tools/layout/layout.c').expand_path
+  LAYOUT = BUILD.join('ta-layout')
+  LAYOUT_FLAGS = %w[-std=c11 -Wall -Wextra -Wconversion -Werror].freeze
   # The suite's adapter, `node conform.mjs` (tinyactors-test/docs/driver.md).
   ADAPTER = ROOT.join('conform.mjs')
   # The mapping table (tinyactors-core/docs/bindings.md, section 2).
@@ -24,18 +36,23 @@ module NodeAPI
   # The suite's set `mise run test` runs (`--milestone`, a set of
   # tinyactors-test/suites/milestones.txt), named here and nowhere else.
   # Which set the binding is held to now is in ROADMAP.md.
-  MILESTONE = 'M5'
+  MILESTONE = 'M6'
   # The runtimes the package serves, each running the same addon.
   RUNTIMES = %w[node bun].freeze
   # What of that set `mise run test` runs now: the suites (`--suite`) and
-  # the datamodels (the differential run). M5 is the whole suite (it adds
-  # no case to M4): every protocol vector, every scenario and the W3C
-  # suite, on both datamodels, native and quickjs, and all of it passes
-  # under node and bun (docs/plan.xml, p2-w3c).
-  GATE = { suites: %w[protocol scenarios w3c], datamodels: %w[native quickjs] }.freeze
-  # The datamodels `mise run conform` runs the suite on: both, unless
+  # the datamodels (the differential run), by the driver's names
+  # (tinyactors-test/docs/driver.md, "Datamodels"): "node", the runtime
+  # datamodel, and "quickjs" (the host's "ecmascript"). M5 is the whole
+  # suite (it adds no case to M4): every protocol vector and every scenario
+  # on both datamodels, and the W3C suite on quickjs (the runner leaves it
+  # out on "node"), and all of it passes under node and bun (docs/plan.xml,
+  # p2-w3c). `mise run conform` runs the suite on both, unless
   # TA_NAPI_DATAMODELS names some (the test task's gate does).
-  DATAMODELS = %w[native quickjs].freeze
+  GATE = { suites: %w[protocol scenarios w3c], datamodels: %w[node quickjs] }.freeze
+  # The datamodels the package's own tests, examples and gates run on, by
+  # the names a host registers (TA_NAPI_DATAMODEL, test/runtime.mjs): the
+  # runtime's "node" and QuickJS's "ecmascript".
+  DATAMODELS = %w[node ecmascript].freeze
 
   # Core's libraries the addon links, from its amalgamation: the host and
   # the layers below it, the runtime (the compiler, ta_runtime_malloc) with
@@ -163,7 +180,7 @@ module NodeAPI
       return
     end
     RUNTIMES.each do |runtime|
-      puts "remote-python: #{runtime}, native and quickjs, against #{python}"
+      puts "remote-python: #{runtime}, node and ecmascript, against #{python}"
       run(pinned(runtime), REMOTE_PYTHON.join('test.mjs').to_s, env: env)
     end
   end
@@ -253,5 +270,15 @@ module NodeAPI
                               inputs: headers)
     end
     Toolchain::Target.host.plugin([*core, txml, *own].map(&:to_s), into: ADDON.to_s)
+    build_layout(core.reject { |object| object.basename.to_s.start_with?('tinyactors_datamodel_ecmascript') })
+  end
+
+  # Builds build/ta-layout from core's tools/layout/layout.c and the core
+  # objects the addon links but quickjs (it calls the compiler and
+  # ta_system_layout).
+  def build_layout(core)
+    object = compile(LAYOUT_SOURCE, OBJECTS.join('layout', 'layout.o'),
+                     flags: [*LAYOUT_FLAGS, *OPTIMIZE, "-I#{CORE_BUILD}"], inputs: CORE_BUILD.glob('*.h'))
+    Toolchain::Target.host.program([object, *core].map(&:to_s), into: LAYOUT.to_s)
   end
 end

@@ -3,7 +3,7 @@
 // object a line: inputs in ({ op: 'register' | 'queue' | 'leave' | 'move',
 // ... }, 'report', 'exit'), and the spectator feed and the answers out.
 //
-//   node server.mjs --dir DIR [--datamodel native|quickjs] [--recovery replay|lose]
+//   node server.mjs --dir DIR [--recovery replay|lose]
 //                   [--turn-ms MS] [--checkpoint-ms MS]
 //
 // It opens DIR's checkpoint when there is one (a recovery), else starts a
@@ -16,7 +16,6 @@ import { Store } from './store.mjs';
 const { values } = parseArgs({
   options: {
     dir: { type: 'string' },
-    datamodel: { type: 'string', default: 'native' },
     recovery: { type: 'string', default: 'replay' },
     'turn-ms': { type: 'string', default: '250' },
     'checkpoint-ms': { type: 'string', default: '200' },
@@ -29,7 +28,6 @@ const started = performance.now();
 const server = await GameServer.open({
   store: new Store(values.dir),
   publish: (message) => out({ type: 'feed', message }),
-  datamodel: values.datamodel,
   recovery: values.recovery,
   rules: { turnMs: Number(values['turn-ms']), maxTimeouts: 2 },
 });

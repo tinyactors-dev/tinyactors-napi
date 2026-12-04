@@ -72,7 +72,7 @@ name after `@` wherever a chart or the application writes it.
 | [`store.mjs`](store.mjs) | `FileStore`, the host's store: one file per hibernated actor, a session's operations one after another |
 | [`chat.mjs`](chat.mjs) | the application: the charts compiled once, the host with its processors and store, a restart from the database, sockets to connections |
 | [`main.mjs`](main.mjs) | an evening of traffic on the real clock, checked at the end |
-| [`test.mjs`](test.mjs) | each behaviour end to end on a `SimulatedClock`, on both datamodels, and a small evening |
+| [`test.mjs`](test.mjs) | each behaviour end to end on a `SimulatedClock`, and a small evening |
 
 ## The tinyactors features it uses, and why
 
@@ -83,8 +83,17 @@ name after `@` wherever a chart or the application writes it.
 - **`Spawner`**: the workspace makes a room with `<send type="spawn">`
   and matches the answer, `spawned`, by the send's `sendid`
   (`idlocation`). A name has one owner: the workspace is the only actor
-  that spawns its rooms' names, and it keeps the spawns in flight in
-  `creating`, so it never asks twice for a name.
+  that spawns its rooms' names, and it never asks twice for one. The
+  answer comes later, at the back of its queue, so a second `room.create`
+  for the name can come first; since a macrostep is atomic, the
+  workspace puts the name in `rooms` in the macrostep that sends the
+  spawn, and the refusal checks `rooms` alone. `creating` (the spawn's
+  sendid to the name and the connection that asked) says whom to answer;
+  a spawn that fails (`error.communication` with its sendid) takes the
+  name out of `rooms` again.
+- **`<param>`**: a send's payload is one `<param name expr>` per field of
+  `_event.data`; `<content expr>` stays where a helper makes the whole
+  payload (`frame`, `stored`, `roomSpawn`).
 - **`store` and `resident`**: the host hibernates the actors past the
   bound after each turn and wakes one when an event comes for it;
   `FileStore`'s methods return promises, which the host follows.
@@ -104,8 +113,13 @@ name after `@` wherever a chart or the application writes it.
   stays in the host while the connection is hibernated.
 - **`<foreach>`**: a connection leaves each of its rooms when it ends.
 - **A `SimulatedClock`** in the test, so a minute of heartbeat takes no
-  time; **both datamodels**: the test runs every case on the native
-  datamodel and on quickjs.
+  time.
+- **Portable charts**: the workspace, the room and the connection are
+  `datamodel="ecmascript"`, which runs on QuickJS, the host's default.
+  Their helpers (`charts/*.js`, a chart-level `<script src>`) are the
+  charts' own logic, run inside the chart, and every value they keep is
+  plain data; the application's side is the I/O processors. Nothing ties
+  them to the host's runtime.
 
 ## Run it
 

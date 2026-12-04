@@ -6,6 +6,7 @@ export const REASONS = {
   fs: 'needs node:fs',
   childProcess: 'needs node:child_process',
   workerThreads: 'needs node:worker_threads',
+  addon: 'reads the addon\'s own count of its blocks (bindingMemory), which lib/direct.mjs does not export and the wasm package does not have',
 };
 
 // file -> case -> reason, or [reason, runtimes...] for a case excluded in
@@ -35,7 +36,7 @@ export const EXCLUDED = {
   'growth.test.mjs': {
   },
   'hibernation.test.mjs': {
-    "native: a hibernated actor holds nothing in the engine; its values come back with the blob": ['memoryUsage', 'browser'],
+    "node: a hibernated actor holds nothing in the engine; its values come back with the blob": ['memoryUsage', 'browser'],
   },
   'host.test.mjs': {
   },
@@ -54,11 +55,15 @@ export const EXCLUDED = {
   },
   'migration.test.mjs': {
   },
+  'modules.test.mjs': {
+    "portable modules: core's fixture runs an ecmascript cart's .mjs modules from the image": ['fs', 'browser'],
+    'portable modules: a "node" chart that declares a .mjs is refused at addImage, naming the file': ['fs', 'browser'],
+  },
   'rules.test.mjs': {
     "a Host posted to a worker arrives as a plain object, which every method refuses": ['workerThreads', 'browser'],
     "a worker that ends with its hosts open frees them at its teardown, with no call of JavaScript": ['workerThreads', 'browser'],
     "every rule in AGENTS.md names tests that exist": ['fs', 'browser'],
-    "the README says what no test can show: charts are trusted, deadlines keep a process alive, errors end it, using": ['fs', 'browser'],
+    "the README says what no test can show: charts are trusted, datamodels the sandbox boundary, modules inside the run, state in <data>, deadlines keep a process alive, errors end it, using": ['fs', 'browser'],
     "the services guide says a handler returns the service, or a promise of it": ['fs', 'browser'],
   },
   'scale.test.mjs': {
@@ -83,6 +88,7 @@ export const EXCLUDED_FILES = {
   'crossing.test.mjs': ['childProcess', 'browser'], // the other package's snapshot is made by a process (browser.test.mjs crosses in a page)
   'docs.test.mjs': ['childProcess', 'browser'], // runs each example of the documentation as a process (wasm/test/documentation.mjs runs them in pages)
   'links.test.mjs': ['fs', 'browser'], // reads the package's documents
+  'memory.test.mjs': 'addon', // loads the addon itself for its bindingMemory
   'scale.test.mjs': ['childProcess', 'browser'], // runs each size as a process (tools/scale.mjs)
 };
 

@@ -159,19 +159,20 @@ without an error. On a host [restored](snapshots.md) from a snapshot, a
 blob of a hibernation made after the snapshot was taken is accepted too,
 so a store that keeps one blob per session goes on working there.
 
-On the native datamodel the variables are written as values of the
+On the `"node"` datamodel the variables are written as values of the
 value table ([README](../../README.md#values)): numbers, `bigint`s,
 strings, `Uint8Array`s, arrays, plain objects, `true`, `false`, `null`
 and `undefined`. A variable holding something else (a function, a `Map`,
 a `Date`, a class's instance, an XML document) keeps the actor in memory.
-A script's top-level `var`s are variables of the actor and come back
-from the blob; a chart-level script's functions are the chart's helpers
-and come back with the chart, not the blob. On quickjs the engine writes its
+What a `"node"` chart's scripts declare is their runs' own: the blob
+holds the actor's `<data>` and its `_event` only, and a blob written
+before scripts were function bodies that holds another name is refused
+naming it. On quickjs the engine writes its
 own values, so a `Date`, a `Map`, a `Set` or a typed array is stored too
-([The quickjs sandbox](quickjs.md#what-differs-from-the-native-datamodel)).
+([The quickjs sandbox](quickjs.md#what-differs-from-the-node-datamodel)).
 
-What stays in the host: a hibernated actor keeps its slot and a small
-record (about 60 bytes), and the data of its pending delayed sends and of
+What stays in the host: a hibernated actor uses 81 B of core records
+([Capacity and memory](capacity.md#what-an-actor-costs)), and the data of its pending delayed sends and of
 the events waiting in its queue stays too. A pending delayed send wakes
 the actor when it falls due.
 
@@ -185,7 +186,9 @@ the actor when it falls due.
     turn, an event another actor sent, a delayed send that fell due);
   - its step is not over: called, for example, from the handler of a
     send it made in this turn;
-  - it runs an invoked child chart or a service;
+  - it runs an invoked child chart (a service does not hold it: the
+    service goes on while the actor sleeps, and what it sends wakes the
+    actor, loaded from your store);
   - it is not resident: already hibernated, including one whose blob the
     host is loading from the store.
 - **`TA_ERROR_STALE`:** the session ended, or never was.
@@ -203,11 +206,11 @@ import { compileCharts, Host } from '@tinyactors/node';
 
 const compiled = compileCharts([{ name: 'c.scxml', text: `
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="c" initial="s">
+       datamodel="node" name="c" initial="s">
   <datamodel><data id="seen" expr="new Map()"/></datamodel>
   <state id="s"/>
 </scxml>` }]);
-const host = new Host(compiled, { system: 'demo' });
+const host = new Host(compiled, { system: 'demo', datamodels: { node: {} } });
 compiled.close();
 
 const actor = host.spawn('c');
@@ -237,18 +240,25 @@ of this guide at scale: two million actors, `resident: 1000`, the rest in
 a store over SQLite (`node:sqlite` under Node.js, `bun:sqlite` under
 Bun).
 
-One run of it (2026-10-16, x86_64 Linux 6.18, Intel Xeon @ 2.10GHz, 4
-CPUs, 16 GiB; node 22.23.3, bun 1.4.1; the tool then ran an eviction
-loop of its own, which `resident` does now in the same way): two million actors of a counter
-chart, at most 1000 resident, 200,000 events to actors drawn at random,
-so nearly every event wakes one from the store and the sweep sends
-another back (199,860 wakes in each run). Every sampled actor's count
-matched the events it was sent, and after every eviction at most 1000
-actors were resident.
+One run of it, alone on the machine (2026-11-20; Intel Xeon @ 2.10GHz,
+4 CPUs, 16 GiB, Linux; node 22.23.5, bun 1.4.1): two million actors of a
+counter chart, at most 1000 resident, 200,000 events to actors drawn at
+random, so nearly every event wakes one from the store and the sweep
+sends another back (199,870 wakes in each run). Every sampled actor's
+count matched the events it was sent, and after every eviction at most
+1000 actors were resident.
+
+In the table, `native` is the `"node"` datamodel (its name when this was measured) and `quickjs` the `"ecmascript"` one.
 
 | runtime, datamodel | populate (spawn and hibernate 2,000,000) | 200,000 events (woken, swept back) | peak resident | core's region | SQLite file |
 |---|---|---|---|---|---|
-| node, native | 26.1 s (76,700 a second) | 14.6 s (13,700 a second) | 253 MB (126 B per actor) | 115 MB (58 B per actor) | 378 MB |
-| node, quickjs | 17.1 s (116,900 a second) | 11.9 s (16,900 a second) | 262 MB (131 B per actor) | 115 MB (58 B per actor) | 409 MB |
-| bun, native | 19.5 s (102,600 a second) | 12.9 s (15,500 a second) | 236 MB (118 B per actor) | 115 MB (58 B per actor) | 378 MB |
-| bun, quickjs | 14.0 s (143,000 a second) | 11.9 s (16,900 a second) | 221 MB (111 B per actor) | 115 MB (58 B per actor) | 409 MB |
+| node, native | 48.2 s (41,500 a second) | 13.1 s (15,300 a second) | 307 MB (153 B per actor) | 164 MB (82 B per actor) | 378 MB |
+| node, quickjs | 35.9 s (55,800 a second) | 12.1 s (16,500 a second) | 319 MB (159 B per actor) | 164 MB (82 B per actor) | 409 MB |
+| bun, native | 39.6 s (50,600 a second) | 12.2 s (16,400 a second) | 300 MB (150 B per actor) | 164 MB (82 B per actor) | 378 MB |
+| bun, quickjs | 34.2 s (58,400 a second) | 12.3 s (16,300 a second) | 287 MB (143 B per actor) | 164 MB (82 B per actor) | 409 MB |
+
+Populating slows as the population grows: after each turn the host's
+sweep looks for the actors to hibernate over every actor's slot, the
+hibernated ones included. Events to a population that exists do not
+slow. The root `AGENTS.md` ("Published numbers") says when to run it
+again.
