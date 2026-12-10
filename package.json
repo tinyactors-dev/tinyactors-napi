@@ -1,6 +1,6 @@
 {
   "name": "@tinyactors/node",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "SCXML statecharts as actors on the tinyactors host, from Node.js and Bun (a Node-API addon)",
   "keywords": [
     "actor",

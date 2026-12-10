@@ -15,64 +15,91 @@ node examples/memory/main.mjs --datamodel ecmascript --quickjs-memory-limit 8589
 node examples/memory/main.mjs --chart my-chart.scxml --data '{"text": "a longer message"}'
 ```
 
-One run of it at a million of each (2026-11-25; Intel Xeon @ 2.10GHz,
-4 CPUs, 16 GiB, Linux; node 22.23.5), on the `"node"` datamodel and on
-`"ecmascript"` with an 8 GiB heap for QuickJS. That run named them by
-their names then, `native` and `quickjs`, in its tables and its CSV:
+One run of it at a million of each (2026-12-04; ta-bench on exe.dev: AMD
+EPYC 9554P, 2 CPUs, 8 GiB, Linux 6.12.115; node 22.23.5; the code of
+`@tinyactors/node` 0.5.0 and core 0.6.0), on the `"node"` datamodel and on
+`"ecmascript"` with quickjs's heap at its default 1 GiB:
 
 ```output
-node 22.23.5, datamodel native, tracing on, 1000000 of each
+node 22.23.5, datamodel node, tracing on, 1000000 of each
 
                               core reserved  core used  host other  quickjs  accounted  process  blob
-per actor, started                    196 B      179 B         0 B               196 B    532 B
-per actor, after an event             196 B      179 B         0 B               196 B    673 B
-per actor, hibernated                  82 B       81 B         0 B                82 B    118 B 145 B
-per message waiting                   106 B      106 B         0 B               106 B    309 B
-per delayed send pending              151 B      151 B         0 B               151 B    353 B
+per actor, started                    196 B      179 B         0 B               196 B    526 B
+per actor, after an event             196 B      179 B         0 B               196 B    669 B
+per actor, hibernated                  82 B       81 B         0 B                82 B    119 B 154 B
+per message waiting                   106 B      106 B         0 B               106 B    311 B
+per delayed send pending              151 B      151 B         0 B               151 B    355 B
 
 core's records: actor 81 B, event 106 B, timer 45 B
 ```
 
 ```output
-node 22.23.5, datamodel quickjs, tracing on, 1000000 of each
+node 22.23.5, datamodel ecmascript, tracing on, 1000000 of each
 
                               core reserved  core used  host other  quickjs  accounted  process  blob
-per actor, started                    196 B      179 B         0 B    600 B      796 B   1036 B
-per actor, after an event             196 B      285 B         0 B   1176 B     1372 B   1634 B
-per actor, hibernated                  82 B       81 B         0 B      0 B       82 B     92 B 147 B
+per actor, started                    196 B      179 B         0 B    600 B      796 B   1100 B
+per actor, after an event     failed: InvalidError: the value could not be made a payload
+per actor, hibernated                  82 B       81 B         0 B      0 B       82 B     93 B 184 B
 per message waiting                   106 B      106 B         0 B    178 B      284 B    309 B
 per delayed send pending              151 B      151 B         0 B    178 B      329 B    358 B
 
 core's records: actor 81 B, event 106 B, timer 45 B
 ```
 
-The process column by population, from the same run (bytes per thing):
+The process column by population, from the same run (bytes per thing;
+bun 1.4.1 beside node):
 
-| runtime, datamodel, row | 10,000 | 100,000 | 1,000,000 | 2,000,000 | 4,000,000 |
-|---|---|---|---|---|---|
-| node, native, actor, started | 803 B | 720 B | 532 B | 510 B | 495 B |
-| node, native, actor, after an event | 1446 B | 870 B | 673 B | 654 B | 639 B |
-| node, native, actor, hibernated | 637 B | 269 B | 118 B | 100 B | 91 B |
-| node, native, message waiting | 602 B | 392 B | 309 B | 293 B | 285 B |
-| node, native, delayed send pending | 737 B | 489 B | 353 B | 338 B | 331 B |
-| node, quickjs, actor, started | 1141 B | 958 B | 1036 B | 1034 B | 1033 B |
-| node, quickjs, actor, after an event | 1833 B | 1566 B | 1634 B | 1632 B | 1631 B |
-| node, quickjs, actor, hibernated | 741 B | 159 B | 92 B | 88 B | 85 B |
-| node, quickjs, message waiting | 563 B | 336 B | 309 B | 307 B | 306 B |
-| node, quickjs, delayed send pending | 629 B | 382 B | 358 B | 356 B | 355 B |
-| bun, native, actor, started | 1081 B | 661 B | 601 B | 589 B | 589 B |
-| bun, native, actor, after an event | 1677 B | 887 B | 781 B | 746 B | 748 B |
-| bun, native, actor, hibernated | 802 B | 155 B | 93 B | 87 B | 84 B |
-| bun, native, message waiting | 760 B | 473 B | 386 B | 372 B | 373 B |
-| bun, native, delayed send pending | 1275 B | 557 B | 448 B | 434 B | 433 B |
-| bun, quickjs, actor, started | 1153 B | 965 B | 1041 B | 1045 B | 1034 B |
-| bun, quickjs, actor, after an event | 1773 B | 1573 B | 1645 B | 1638 B | 1635 B |
-| bun, quickjs, actor, hibernated | 571 B | 135 B | 90 B | 86 B | 84 B |
-| bun, quickjs, message waiting | 511 B | 339 B | 313 B | 308 B | 306 B |
-| bun, quickjs, delayed send pending | 550 B | 371 B | 356 B | 355 B | 355 B |
+| runtime, datamodel, row | 10,000 | 100,000 | 1,000,000 | 2,000,000 |
+|---|---|---|---|---|
+| node, node, actor, started | 765 B | 716 B | 526 B | 515 B |
+| node, node, actor, after an event | 1419 B | 862 B | 669 B | 657 B |
+| node, node, actor, hibernated | 657 B | 269 B | 119 B | 100 B |
+| node, node, message waiting | 580 B | 390 B | 311 B | 293 B |
+| node, node, delayed send pending | 754 B | 488 B | 355 B | 338 B |
+| node, ecmascript, actor, started | 1203 B | 1022 B | 1100 B | failed |
+| node, ecmascript, actor, after an event | 1900 B | 1627 B | failed | failed |
+| node, ecmascript, actor, hibernated | 734 B | 162 B | 93 B | 88 B |
+| node, ecmascript, message waiting | 555 B | 336 B | 309 B | 307 B |
+| node, ecmascript, delayed send pending | 621 B | 388 B | 358 B | 356 B |
+| bun, node, actor, started | 1417 B | 652 B | 616 B | 601 B |
+| bun, node, actor, after an event | 1951 B | 884 B | 832 B | 768 B |
+| bun, node, actor, hibernated | 1237 B | 226 B | 99 B | 91 B |
+| bun, node, message waiting | 1124 B | 471 B | 383 B | 386 B |
+| bun, node, delayed send pending | 1636 B | 560 B | 442 B | 438 B |
+| bun, ecmascript, actor, started | 1624 B | 1057 B | 1103 B | failed |
+| bun, ecmascript, actor, after an event | 2022 B | 1663 B | failed | failed |
+| bun, ecmascript, actor, hibernated | 1092 B | 188 B | 96 B | 89 B |
+| bun, ecmascript, message waiting | 628 B | 392 B | 315 B | 311 B |
+| bun, ecmascript, delayed send pending | 668 B | 430 B | 362 B | 358 B |
 
-Every count of the run completed. The other columns are the same on
-node and bun, and vary by at most a byte between counts from 100,000 up.
+The rows marked failed are quickjs's heap, at its default 1 GiB: a
+million actors after an event need about 1.2 GB of it, and two million
+started actors about 1.2 GB too, so the event at a million and the
+spawns at two million were refused (bun's process exited at two
+million). 4,000,000 was not run: it does not fit in the machine's 8 GiB. The other
+columns are the same on node and bun, and vary by at most a byte
+between counts from 100,000 up.
+
+A second run the same day on the same machine raised quickjs's heap to
+6 GiB (`--quickjs-memory-limit 6442450944`) for the `"ecmascript"` rows
+at a million and two million, and every row fit. The process column of
+that run:
+
+| runtime, row | 1,000,000 | 2,000,000 |
+|---|---|---|
+| node, actor, started | 1100 B | 1098 B |
+| node, actor, after an event | 1698 B | 1696 B |
+| node, actor, hibernated | 93 B | 87 B |
+| node, message waiting | 309 B | 307 B |
+| node, delayed send pending | 358 B | 356 B |
+| bun, actor, started | 1101 B | 1100 B |
+| bun, actor, after an event | 1706 B | 1704 B |
+| bun, actor, hibernated | 97 B | 89 B |
+| bun, message waiting | 317 B | 310 B |
+| bun, delayed send pending | 362 B | 358 B |
+
+Its other columns are the first run's, and an actor after an event
+accounts for 1372 B: core 196 B and quickjs 1176 B.
 
 ## What the columns mean
 
@@ -170,18 +197,28 @@ more in the process column. The other columns do not vary between runs.
 
 ## The data
 
-[`results/2026-11-25.csv`](results/2026-11-25.csv) holds the run the
+[`results/2026-12-04.csv`](results/2026-12-04.csv) holds the run the
 tables above come from: node and bun, each datamodel, at 10,000,
-100,000, 1,000,000, 2,000,000 and 4,000,000 of each thing, on one
-machine with nothing else running (2026-11-25; Intel Xeon @ 2.10GHz,
-4 CPUs, 16 GiB, Linux; node 22.23.5, bun 1.4.1). It came from:
+100,000, 1,000,000 and 2,000,000 of each thing, on one machine with
+nothing else running (2026-12-04; ta-bench on exe.dev: AMD EPYC 9554P,
+2 CPUs, 8 GiB, Linux 6.12.115; node 22.23.5, bun 1.4.1; the code of
+`@tinyactors/node` 0.5.0 and core 0.6.0). It came from:
 
 ```sh
 for runtime in node bun; do
-  $runtime examples/memory/main.mjs --counts 10000,100000,1000000,2000000,4000000 \
-    --datamodel node --csv examples/memory/results/2026-11-25.csv
-  $runtime examples/memory/main.mjs --counts 10000,100000,1000000,2000000,4000000 \
-    --datamodel ecmascript --quickjs-memory-limit 8589934592 --csv examples/memory/results/2026-11-25.csv
+  $runtime examples/memory/main.mjs --counts 10000,100000,1000000,2000000 \
+    --csv examples/memory/results/2026-12-04.csv
+done
+```
+
+[`results/2026-12-04-quickjs-6gib.csv`](results/2026-12-04-quickjs-6gib.csv)
+holds the second run, with quickjs's heap at 6 GiB, on the same machine:
+
+```sh
+for runtime in node bun; do
+  $runtime examples/memory/main.mjs --datamodel ecmascript \
+    --counts 1000000,2000000 --quickjs-memory-limit 6442450944 \
+    --csv examples/memory/results/2026-12-04-quickjs-6gib.csv
 done
 ```
 
@@ -191,6 +228,11 @@ Each line is one row at one count: `runtime`, `datamodel`, `tracing`,
 that failed), `machine` and `date`. Plot `process` against `count` for
 each `row` to see the fixed costs spread.
 
+[`results/2026-11-25.csv`](results/2026-11-25.csv) is an earlier run, on
+another machine (Intel Xeon @ 2.10GHz, 4 CPUs, 16 GiB) with quickjs's
+heap at 8 GiB and counts up to 4,000,000; it names the datamodels by
+their names then, `native` for `"node"` and `quickjs` for
+`"ecmascript"`.
 [`results/2026-11-20.csv`](results/2026-11-20.csv) is an earlier run of
 the program before it accounted each part: its columns are `memory` (the
 whole resident set, which also counted the runtime's code paged in),

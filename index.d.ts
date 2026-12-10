@@ -1163,7 +1163,7 @@ export interface TelemetryConfig {
   resourceBytes?: number;
   /** Default 65536. */
   metricBytes?: number;
-  /** Default 64. */
+  /** Default 0 (64 when `spanMetrics` is true). */
   spanMetricCharts?: number;
   /** A request is ready this long after its first record, in the host's
    * clock ticks; 0 or absent: only when the staging is full. */
@@ -1175,6 +1175,9 @@ export interface TelemetryConfig {
   values?: boolean;
   /** `<log>`s and failed actions as log records (default true). */
   logs?: boolean;
+  /** Keep per-chart macrostep duration histograms with exemplars and
+   * include them in `metrics()` (default false). */
+  spanMetrics?: boolean;
   /** Attributes on every request (`service.name`, ...), at most 32. */
   resource?: { readonly [key: string]: string };
 }

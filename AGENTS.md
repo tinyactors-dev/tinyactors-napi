@@ -1219,8 +1219,8 @@ manages its development dependencies; the C toolchain is the root's.
   pong, done datum, stop and collected service checked, on both
   datamodels under both runtimes. `mise run test` runs 10,000 actors and
   50,000 round trips; `--full` 50,000 and 250,000.
-- `mise run scale [--actors N] [--resident-actors R]`: the scaling gate
-  (`tools/scale.mjs`) against accidentally quadratic work: every
+- `mise run scale [--actors N] [--resident-actors R]`: a scaling report
+  for the benchmark machine (`tools/scale.mjs`), not a test: every
   operation of the API timed on a host of N actors and on one of 2N, each
   in a process of its own, with most of the actors hibernated in the
   runtime's SQLite (and N/100 of them running an invoked service, so
@@ -1232,10 +1232,12 @@ manages its development dependencies; the C toolchain is the root's.
   (a sweep of every actor timed from memory, a snapshot less the
   kernel's page faults: README.md, "Scale"); an operation in
   `KNOWN` grows because of core and names its request to core, reported
-  as failing and not failing the task. `mise run test` runs it as
-  `test/scale.test.mjs` at 20,000 and 40,000 actors (all resident: 40,000 and 80,000; samples of 20 ms,
-  four attempts); `--full` at 200,000 and 400,000, `mise run scale` at two and four million.
-  Its numbers are in README.md, "Scale".
+  as failing and not failing the task. Times vary with the machine and
+  the process, so `mise run test` does not run it (the maintainer,
+  2026-12-04): whether work grows with the population is core's gate,
+  instructions under callgrind (`mise run scale` in `tinyactors-core`).
+  Run it on ta-bench at two and four million; its numbers are in
+  README.md, "Scale".
 - `mise run examples [name...]`: the example applications
   (`examples/<name>/`, each a README, a `main.mjs` and a `test.mjs`
   written with `node:test`), each test under node (`node test.mjs`) and

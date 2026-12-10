@@ -66,8 +66,6 @@ export const EXCLUDED = {
     "the README says what no test can show: charts are trusted, datamodels the sandbox boundary, modules inside the run, state in <data>, deadlines keep a process alive, errors end it, using": ['fs', 'browser'],
     "the services guide says a handler returns the service, or a promise of it": ['fs', 'browser'],
   },
-  'scale.test.mjs': {
-  },
   'services.test.mjs': {
   },
   'shapes.test.mjs': {
@@ -89,7 +87,6 @@ export const EXCLUDED_FILES = {
   'docs.test.mjs': ['childProcess', 'browser'], // runs each example of the documentation as a process (wasm/test/documentation.mjs runs them in pages)
   'links.test.mjs': ['fs', 'browser'], // reads the package's documents
   'memory.test.mjs': 'addon', // loads the addon itself for its bindingMemory
-  'scale.test.mjs': ['childProcess', 'browser'], // runs each size as a process (tools/scale.mjs)
 };
 
 const applies = (entry, runtime) => {

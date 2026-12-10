@@ -1,0 +1,81 @@
+runtime,datamodel,tracing,count,row,core_reserved,core_used,host_other,quickjs,accounted,process,blob,failed,machine,date
+node 22.23.5,node,on,10000,"per actor, started",199,179,0,,199,765,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,10000,"per actor, after an event",199,179,0,,199,1419,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,10000,"per actor, hibernated",83,81,0,,83,657,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,10000,"per message waiting",106,106,0,,106,580,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,10000,"per delayed send pending",151,151,0,,151,754,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,100000,"per actor, started",195,179,0,,195,716,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,100000,"per actor, after an event",195,179,0,,195,862,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,100000,"per actor, hibernated",81,81,0,,81,269,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,100000,"per message waiting",106,106,0,,106,390,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,100000,"per delayed send pending",151,151,0,,151,488,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,1000000,"per actor, started",196,179,0,,196,526,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,1000000,"per actor, after an event",196,179,0,,196,669,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,1000000,"per actor, hibernated",82,81,0,,82,119,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,1000000,"per message waiting",106,106,0,,106,311,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,1000000,"per delayed send pending",151,151,0,,151,355,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,2000000,"per actor, started",196,179,0,,196,515,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,2000000,"per actor, after an event",196,179,0,,196,657,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,2000000,"per actor, hibernated",82,81,0,,82,100,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,2000000,"per message waiting",106,106,0,,106,293,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,node,on,2000000,"per delayed send pending",151,151,0,,151,338,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,10000,"per actor, started",199,179,0,607,806,1203,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,10000,"per actor, after an event",199,285,0,1183,1382,1900,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,10000,"per actor, hibernated",83,81,0,8,91,734,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,10000,"per message waiting",106,106,0,178,284,555,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,10000,"per delayed send pending",151,151,0,178,329,621,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,100000,"per actor, started",195,179,0,601,796,1022,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,100000,"per actor, after an event",195,285,0,1177,1372,1627,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,100000,"per actor, hibernated",81,81,0,1,81,162,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,100000,"per message waiting",106,106,0,178,284,336,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,100000,"per delayed send pending",151,151,0,178,329,388,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,1000000,"per actor, started",196,179,0,600,796,1100,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,1000000,"per actor, after an event",,,,,,,,"InvalidError: the value could not be made a payload","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,1000000,"per actor, hibernated",82,81,0,0,82,93,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,1000000,"per message waiting",106,106,0,178,284,309,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,1000000,"per delayed send pending",151,151,0,178,329,358,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,2000000,"per actor, started",,,,,,,,"TinyactorsError: the spawn was refused","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,2000000,"per actor, after an event",,,,,,,,"TinyactorsError: the spawn was refused","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,2000000,"per actor, hibernated",82,81,0,0,82,88,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,2000000,"per message waiting",106,106,0,178,284,307,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+node 22.23.5,ecmascript,on,2000000,"per delayed send pending",151,151,0,178,329,356,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,10000,"per actor, started",199,179,0,,199,1417,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,10000,"per actor, after an event",199,179,0,,199,1951,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,10000,"per actor, hibernated",83,81,0,,83,1237,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,10000,"per message waiting",106,106,0,,106,1124,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,10000,"per delayed send pending",151,151,0,,151,1636,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,100000,"per actor, started",195,179,0,,195,652,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,100000,"per actor, after an event",195,179,0,,195,884,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,100000,"per actor, hibernated",81,81,0,,81,226,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,100000,"per message waiting",106,106,0,,106,471,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,100000,"per delayed send pending",151,151,0,,151,560,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,1000000,"per actor, started",196,179,0,,196,616,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,1000000,"per actor, after an event",196,179,0,,196,832,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,1000000,"per actor, hibernated",82,81,0,,82,99,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,1000000,"per message waiting",106,106,0,,106,383,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,1000000,"per delayed send pending",151,151,0,,151,442,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,2000000,"per actor, started",196,179,0,,196,601,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,2000000,"per actor, after an event",196,179,0,,196,768,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,2000000,"per actor, hibernated",82,81,0,,82,91,154,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,2000000,"per message waiting",106,106,0,,106,386,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,node,on,2000000,"per delayed send pending",151,151,0,,151,438,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,10000,"per actor, started",199,179,0,607,806,1624,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,10000,"per actor, after an event",199,285,0,1183,1382,2022,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,10000,"per actor, hibernated",83,81,0,8,91,1092,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,10000,"per message waiting",106,106,0,178,284,628,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,10000,"per delayed send pending",151,151,0,178,329,668,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,100000,"per actor, started",195,179,0,601,796,1057,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,100000,"per actor, after an event",195,285,0,1177,1372,1663,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,100000,"per actor, hibernated",81,81,0,1,81,188,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,100000,"per message waiting",106,106,0,178,284,392,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,100000,"per delayed send pending",151,151,0,178,329,430,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,1000000,"per actor, started",196,179,0,600,796,1103,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,1000000,"per actor, after an event",,,,,,,,"InvalidError: the value could not be made a payload","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,1000000,"per actor, hibernated",82,81,0,0,82,96,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,1000000,"per message waiting",106,106,0,178,284,315,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,1000000,"per delayed send pending",151,151,0,178,329,362,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,2000000,"per actor, started",,,,,,,,"exit 1","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,2000000,"per actor, after an event",,,,,,,,"exit 1","AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,2000000,"per actor, hibernated",82,81,0,0,82,89,184,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,2000000,"per message waiting",106,106,0,178,284,311,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
+bun 1.4.1,ecmascript,on,2000000,"per delayed send pending",151,151,0,178,329,358,,,"AMD EPYC 9554P 64-Core Processor, 2 CPUs, 8 GiB, linux x64",2026-12-04
