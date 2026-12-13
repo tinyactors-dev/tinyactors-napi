@@ -57,7 +57,7 @@ Playwright 1.56.1); the programs are in `tools/spikes/browser/`.
 
 ## Whom it serves, and who pays
 
-Following [docs/roles.md](../../docs/roles.md):
+Following [docs/roles.md](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/docs/roles.md):
 
 - **First: the application developer writing JavaScript for a browser**
   (a page's or a worker's statecharts: UI flows, offline sync, games),

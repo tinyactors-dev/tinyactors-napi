@@ -124,6 +124,7 @@ unless build_only
   Release.check_tree!(scope: ['tinyactors-napi', 'tinyactors-core', 'tinyxml', 'mise'])
   Release.check_version!(PREFIX, version) unless dev
   Release.check_changelog!(prefix: PREFIX, version: version) unless dev
+  Release.check_snapshot!('tinyactors-napi')
   taken = NodeAPI::Pack.names.select { |name| Release.npm_published?(name, version) }
   unless taken.empty?
     fail!("npm has #{taken.map { |name| "#{name}@#{version}" }.join(', ')} already " \

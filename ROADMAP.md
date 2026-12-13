@@ -3,7 +3,7 @@
 **Being rewritten from scratch.** The first addon (M1 of the earlier
 plan, 2026-10-12) was removed (`70434bee`: `src/`, the adapter and the
 binding's docs; the tooling stays). **Next for this binding: step 8.5 of
-the root [ROADMAP.md](../ROADMAP.md), later.** It starts after the Python
+the root [ROADMAP.md](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/ROADMAP.md), later.** It starts after the Python
 binding's step 8.4 and its API review, so that the API shape is settled
 once, in Python, before the second binding is written. Until then this
 session does nothing here. The binding's rules, true at every step, are
@@ -13,7 +13,7 @@ roadmap's step 8, which decides.
 ## Step 8.6: the application API
 
 The API applications use, decided 2026-11-19: the root
-[ROADMAP.md](../ROADMAP.md), step 8, "8.6", holds the decisions and
+[ROADMAP.md](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/ROADMAP.md), step 8, "8.6", holds the decisions and
 the items, with their status. Read it there; this binding's items
 are the ones marked "both" and its own.
 

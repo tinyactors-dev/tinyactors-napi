@@ -2,7 +2,7 @@
 
 The review that closes phase p1 of [plan.xml](plan.xml) ("then the API
 review side by side with Python"), done as the Python binding's was
-([tinyactors-cpython/ROADMAP.md](../../tinyactors-cpython/ROADMAP.md),
+([tinyactors-cpython/ROADMAP.md](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/tinyactors-cpython/ROADMAP.md),
 "The API review (2026-10-15)"): how a JavaScript program and a JavaScript
 chart read today, every item of the direct layer beside Python's, and
 what the maintainer still has to decide. It serves the application

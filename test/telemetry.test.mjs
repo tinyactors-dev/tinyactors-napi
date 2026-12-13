@@ -335,6 +335,29 @@ test('actor spans are children of the application\'s span, and the trace goes ou
   equal(seen[0], `00-${APP_TRACE}-${handling.span}-01`, 'and out to the application');
 });
 
+test('an ask with a traceparent joins that trace; one without starts its own', async () => {
+  const CALLER_TRACE = '0af7651916cd43dd8448eb211c80319c';
+  const CALLER_SPAN = 'b7ad6b7169203331';
+  const asked = scxml('asked', `
+    <state id="s"><transition event="q"><send targetexpr="_event.origin" event="answer"/></transition></state>`);
+  const got = [];
+  const host = hostWith({ asked }, { config: { telemetry: {} }, telemetry: (signal, data) => got.push([signal, data]) });
+  const actor = host.spawn('asked');
+  await host.idle();
+  equal((await actor.ask('q', 1, { traceparent: `00-${CALLER_TRACE}-${CALLER_SPAN}-01` }))[0], 'answer', 'answered');
+  await actor.ask('q', 2);
+  host.close();
+  const steps = got.filter(([signal]) => signal === 'traces').flatMap(([, data]) => decodeTraces(data))
+    .filter((span) => span.name === 'scxml.macrostep q');
+  equal(steps.length, 2, 'both asks\' steps');
+  equal(steps[0].trace, CALLER_TRACE, 'the first in the caller\'s trace');
+  equal(steps[0].parent, CALLER_SPAN, 'under the caller\'s span');
+  equal(steps[1].trace !== CALLER_TRACE && steps[1].parent === null, true, 'the second a trace of its own');
+  let refused;
+  await actor.ask('q', 3, { trace: 'x' }).catch((error) => { refused = error; });
+  equal(refused instanceof TypeError, true, 'an unknown option');
+});
+
 // ---- watches ---------------------------------------------------------------------
 
 const TWO = { a: quiet('a'), b: quiet('b') };

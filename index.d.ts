@@ -683,9 +683,11 @@ export class Actor {
    * (system `tinyactors-ask`), so the reply comes back here and never
    * reaches your transport. No timeout of its own: `options.signal` (an
    * `AbortSignal`) rejects it with the signal's reason and drops it; an ask
-   * pending at `close()` never settles. A refusal at the call (an actor that
-   * ended) rejects. */
-  ask(event: string, data?: Value, options?: { signal?: AbortSignal }): Promise<[string, ReceivedValue]>;
+   * pending at `close()` never settles. `options.traceparent` is the trace
+   * the event continues, as `SendOptions.traceparent` (W3C text; text that
+   * does not parse starts a new one), such as an HTTP request's header. A
+   * refusal at the call (an actor that ended) rejects. */
+  ask(event: string, data?: Value, options?: { signal?: AbortSignal; traceparent?: string }): Promise<[string, ReceivedValue]>;
   /** A promise of the actor's donedata, settled when it reaches a
    * top-level final state (rejected with the error it ended with, a
    * fault). The same promise while it is pending; an actor that ended

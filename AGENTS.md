@@ -8,12 +8,12 @@ the rewrite starts from: it holds the binding's rules, true at every
 step. The repository root's `AGENTS.md` applies too.
 
 Read first, in this order:
-[`tinyactors-core/docs/embedding.md`](../tinyactors-core/docs/embedding.md)
+[`tinyactors-core/docs/embedding.md`](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/tinyactors-core/docs/embedding.md)
 (how to use the core: the loop, lifetimes, memory, a complete loop in C),
-[`tinyactors-core/docs/bindings.md`](../tinyactors-core/docs/bindings.md)
+[`tinyactors-core/docs/bindings.md`](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/tinyactors-core/docs/bindings.md)
 (the guide for a binding),
-[`tinyactors-core/docs/boundary.md`](../tinyactors-core/docs/boundary.md)
-(the contract of every host call), [ADR 0012](../docs/adr/0012-lifetimes-follow-the-loop.md),
+[`tinyactors-core/docs/boundary.md`](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/tinyactors-core/docs/boundary.md)
+(the contract of every host call), [ADR 0012](https://github.com/tinyactors-dev/tinyactors/blob/d184e7c8f151d3dd21a588b491dd63391e6a098a/docs/adr/0012-lifetimes-follow-the-loop.md),
 and the public headers. Build from those, not from the removed addon (or
 the 0.2.0 package in git history) or the proposals' sketches.
 
@@ -119,7 +119,7 @@ API"). Node's names and shapes (decided 2026-10-16, docs/plan.xml):
     (`TA_EFFECT_DONE`, `TA_EFFECT_ERROR`); **`onHandlerError(error,
     effect)`** receives what a handler threw, with its view, instead of
     the turn.
-  - **`actor.ask(event, data?, {signal}?)`**: a row of the pending
+  - **`actor.ask(event, data?, {signal, traceparent}?)`**: a row of the pending
     `ta_table` (`TA_NAPI_METHOD_ASK`) holds the settle function, the
     event's origin is `tinyactors://tinyactors-ask/@<handle>`, and the
     reply, a send to that system, is taken before the application's

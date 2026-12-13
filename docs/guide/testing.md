@@ -243,7 +243,10 @@ actor, and the promise settles with the reply's event name and data.
 `ask(event, data, { signal })` takes an `AbortSignal`; an aborted ask
 rejects with the signal's reason, and its reply, should one come, is
 dropped. A host closed while an ask waits leaves it pending for ever, as
-it does a typed method's promise.
+it does a typed method's promise. `ask(event, data, { traceparent })`
+continues a W3C trace, as `host.send` does: an HTTP gateway passes its
+request's `traceparent` header on, and the actor's step joins the
+caller's trace.
 
 For any other condition, turn the host until it holds:
 

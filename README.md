@@ -1,5 +1,8 @@
 # @tinyactors/node
 
+> [!NOTE]
+> This repository is a read-only release mirror of [`tinyactors-napi/`](https://github.com/tinyactors-dev/tinyactors/tree/d184e7c8f151d3dd21a588b491dd63391e6a098a/tinyactors-napi) in [tinyactors-dev/tinyactors](https://github.com/tinyactors-dev/tinyactors), published automatically from `tinyactors-napi/v0.6.1` (commit [`d184e7c`](https://github.com/tinyactors-dev/tinyactors/commit/d184e7c8f151d3dd21a588b491dd63391e6a098a)). Development, issues and pull requests happen in [tinyactors-dev/tinyactors](https://github.com/tinyactors-dev/tinyactors).
+
 Run statecharts as actors in Node.js and Bun.
 
 Much of a program's logic is a lifecycle: an order is open, then paying,
